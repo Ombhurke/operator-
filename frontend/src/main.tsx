@@ -47,15 +47,11 @@ import { GoogleOAuthProvider } from "@react-oauth/google";
     });
   }
 
-  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || "";
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || "000000000000-dummy.apps.googleusercontent.com";
   const rootElement = document.getElementById("root")!;
 
-  if (googleClientId) {
-    createRoot(rootElement).render(
-      <GoogleOAuthProvider clientId={googleClientId}>
-        <App />
-      </GoogleOAuthProvider>
-    );
-  } else {
-    createRoot(rootElement).render(<App />);
-  }
+  createRoot(rootElement).render(
+    <GoogleOAuthProvider clientId={googleClientId}>
+      <App />
+    </GoogleOAuthProvider>
+  );
