@@ -1142,9 +1142,9 @@ app.get('/api/operators', async (req, res) => {
   }
 
   if (sortBy === 'ratingHighest') {
-    queryStr += ' ORDER BY "avgRating" DESC, "ratingCount" DESC, o.id DESC';
+    queryStr += ' ORDER BY "avgRating" DESC, "ratingCount" DESC, o.created_at DESC';
   } else {
-    queryStr += ' ORDER BY o.id DESC';
+    queryStr += ' ORDER BY o.created_at DESC';
   }
 
   if (limit) {
@@ -1448,9 +1448,9 @@ app.get('/api/harvesters', async (req, res) => {
   }
 
   if (sortBy === 'ratingHighest') {
-    queryStr += ' ORDER BY "avgRating" DESC, "ratingCount" DESC, h.id DESC';
+    queryStr += ' ORDER BY "avgRating" DESC, "ratingCount" DESC, h.created_at DESC';
   } else {
-    queryStr += ' ORDER BY h.id DESC';
+    queryStr += ' ORDER BY h.created_at DESC';
   }
 
 
@@ -1804,7 +1804,7 @@ app.get('/api/requests', authenticateToken, async (req, res) => {
       queryParams.push(state);
     }
 
-    queryStr += ' ORDER BY r.id DESC';
+    queryStr += ' ORDER BY r.created_at DESC';
 
     if (limit) {
       queryStr += ' LIMIT ?';
