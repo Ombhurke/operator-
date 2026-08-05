@@ -12,6 +12,7 @@ build/
 .env.*.local
 **/.env
 **/.env.local
+backend/env
 
 # Local User Uploads (images & attachments)
 backend/uploads/
