@@ -127,10 +127,14 @@ async function getImageUrl(filePath) {
 
   // Only attempt S3 prefix stripping when S3 is actually configured
   if (s3Client) {
-    const s3Prefix = `https://${s3BucketName}.s3.${s3Region}.amazonaws.com/`;
-    if (filePath.startsWith(s3Prefix)) {
-      s3Key = filePath.replace(s3Prefix, '');
-    } else if (filePath.startsWith('https://') && !filePath.includes('s3.amazonaws.com')) {
+    if (filePath.includes('.amazonaws.com')) {
+      try {
+        const urlObj = new URL(filePath);
+        s3Key = decodeURIComponent(urlObj.pathname.substring(1));
+      } catch (e) {
+        console.error('Failed to parse S3 URL:', e);
+      }
+    } else if (filePath.startsWith('https://')) {
       // External HTTPS URL not related to our S3 — return as-is
       return filePath;
     }
@@ -1160,7 +1164,7 @@ app.get('/api/operators', async (req, res) => {
       avgRating: parseFloat(r.avgRating || 0).toFixed(1),
       ratingCount: parseInt(r.ratingCount || 0),
       descriptionTranslations: typeof r.description_translations === 'string' ? JSON.parse(r.description_translations || '{}') : (r.description_translations || {}),
-      machineExpertise: typeof r.machine_expertise === 'string' ? JSON.parse(r.machine_expertise || '[]') : (r.machine_expertise || []),
+      machineExpertise: (function(val) { if (typeof val !== 'string') return val || []; try { return JSON.parse(val || '[]'); } catch(e) { return [val]; } })(r.machine_expertise),
       verificationStatus: r.verification_status,
       verificationFeedback: r.verification_feedback,
       verification_status: r.verification_status,
@@ -1195,7 +1199,7 @@ app.get('/api/operators/:id', async (req, res) => {
       ownerName: op.ownerName,
       ownerProfilePic: op.ownerProfilePic,
       descriptionTranslations: typeof op.description_translations === 'string' ? JSON.parse(op.description_translations || '{}') : (op.description_translations || {}),
-      machineExpertise: typeof op.machine_expertise === 'string' ? JSON.parse(op.machine_expertise || '[]') : (op.machine_expertise || []),
+      machineExpertise: (function(val) { if (typeof val !== 'string') return val || []; try { return JSON.parse(val || '[]'); } catch(e) { return [val]; } })(op.machine_expertise),
       verificationStatus: op.verification_status,
       verificationFeedback: op.verification_feedback,
       verification_status: op.verification_status,
