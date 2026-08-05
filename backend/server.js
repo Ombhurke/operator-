@@ -2450,20 +2450,20 @@ app.get('/api/admin/stats', authenticateToken, isAdmin, async (req, res) => {
     `);
 
     res.json({
-      totalUsers: users[0].count,
-      totalOperators: operators[0].count,
-      totalHarvesters: harvesters[0].count,
-      totalRequests: requests[0].count,
-      blockedUsers: blocked[0].count,
-      loginHistory,
+      totalUsers: parseInt(users[0].count || 0),
+      totalOperators: parseInt(operators[0].count || 0),
+      totalHarvesters: parseInt(harvesters[0].count || 0),
+      totalRequests: parseInt(requests[0].count || 0),
+      blockedUsers: parseInt(blocked[0].count || 0),
+      loginHistory: loginHistory.map(h => ({ ...h, count: parseInt(h.count || 0) })),
       performers: performers.map(p => ({
         id: p.id,
         name: p.name,
         email: p.email,
         imagePath: p.imagePath,
         createdAt: p.createdAt,
-        harvesterCount: p.harvesterCount,
-        requestCount: p.requestCount,
+        harvesterCount: parseInt(p.harvesterCount || 0),
+        requestCount: parseInt(p.requestCount || 0),
         avgRating: parseFloat(p.avgRating || 0).toFixed(1)
       }))
     });
