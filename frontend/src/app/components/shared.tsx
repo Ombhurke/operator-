@@ -1204,7 +1204,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "auth" }) 
 
   return (
     <nav className="sticky top-0 z-50 bg-[#ffffff]/95 backdrop-blur-sm border-b border-[#E2E8F0]">
-      <div className="w-full mx-auto px-4 sm:px-6 h-16 flex items-center justify-between relative">
+      <div className="w-full max-w-[1650px] mx-auto px-4 sm:px-6 lg:px-10 h-16 flex items-center justify-between relative">
         {/* Logo */}
         <Link to="/" className="flex items-center gap-2 shrink-0">
           <img src={tractorSevaLogo} alt="Tractor Seva" className="h-10 w-auto" />
@@ -1212,39 +1212,44 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "auth" }) 
 
         {/* Desktop nav */}
         {actualVariant === "public" || location.pathname === "/" ? (
-          <div className="hidden md:flex items-center gap-6 absolute left-1/2 -translate-x-1/2">
+          <div className="hidden md:flex items-center gap-7 absolute left-1/2 -translate-x-1/2">
             {[
-              { label: t("nav.home", { ns: "common", defaultValue: "Home" }), anchor: "top" },
-              { label: t("landing.howItWorks", { ns: "pages", defaultValue: "How It Works" }), anchor: "how-it-works" },
-              { label: t("landing.features", { ns: "pages", defaultValue: "Features" }), anchor: "features" },
-              { label: t("nav.faq", { ns: "common", defaultValue: "FAQ" }), anchor: "faq" },
-              { label: t("nav.contact", { ns: "common", defaultValue: "Contact" }), anchor: "contact" },
+              { label: t("nav.marketplace", { ns: "common", defaultValue: "Marketplace" }), to: "/harvesters", isRoute: true },
+              { label: t("nav.services", { ns: "common", defaultValue: "Services" }), anchor: "how-it-works" },
+              { label: t("nav.specs", { ns: "common", defaultValue: "Specs" }), anchor: "features" },
+              { label: t("nav.support", { ns: "common", defaultValue: "Support" }), anchor: "faq" },
+              { label: t("nav.aboutUs", { ns: "common", defaultValue: "About Us" }), anchor: "contact" },
             ].map((item) => (
-              <a
-                key={item.anchor}
-                href={`#${item.anchor}`}
-                onClick={(e) => {
-                  if (location.pathname === "/") {
-                    e.preventDefault();
-                    if (item.anchor === "top") {
-                      window.scrollTo({ top: 0, behavior: "smooth" });
-                    } else {
-                      document.getElementById(item.anchor)?.scrollIntoView({ behavior: "smooth" });
-                    }
-                  } else {
-                    if (item.anchor === "top") {
+              item.isRoute ? (
+                <Link
+                  key={item.label}
+                  to={item.to!}
+                  className="text-sm font-semibold text-[#0C2054] hover:text-[#17327E] transition-colors relative py-1 after:content-[''] after:absolute after:bottom-0 after:left-0 after:w-full after:h-0.5 after:bg-[#17327E] after:rounded-full cursor-pointer"
+                >
+                  {item.label}
+                </Link>
+              ) : (
+                <a
+                  key={item.label}
+                  href={`#${item.anchor}`}
+                  onClick={(e) => {
+                    if (location.pathname === "/") {
                       e.preventDefault();
-                      navigate("/");
+                      if (item.anchor === "top") {
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      } else {
+                        document.getElementById(item.anchor!)?.scrollIntoView({ behavior: "smooth" });
+                      }
                     } else {
                       e.preventDefault();
                       navigate(`/#${item.anchor}`);
                     }
-                  }
-                }}
-                className="text-sm text-[#57585A] hover:text-[#172263] transition-colors cursor-pointer"
-              >
-                {item.label}
-              </a>
+                  }}
+                  className="text-sm font-medium text-[#4B5563] hover:text-[#0C2054] transition-colors cursor-pointer"
+                >
+                  {item.label}
+                </a>
+              )
             ))}
           </div>
         ) : (isAuthenticated || isPreview) && (
@@ -1458,16 +1463,16 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "auth" }) 
               <Link
                 to="/login"
                 onClick={(e) => handleNavbarAuthClick(e, "login")}
-                className="hidden sm:block px-4 py-2 border-2 border-[#172263] text-[#172263] rounded-xl text-sm hover:bg-blue-50 transition-colors"
+                className="hidden sm:inline-flex items-center text-sm font-semibold text-[#334155] hover:text-[#0C2054] px-3 py-2 transition-colors cursor-pointer"
               >
-                {t("nav.login", { ns: "common" })}
+                {t("nav.login", { ns: "common", defaultValue: "Log In" })}
               </Link>
               <Link
                 to="/register"
                 onClick={(e) => handleNavbarAuthClick(e, "register")}
-                className="px-4 py-2 bg-[#172263] text-white rounded-xl text-sm hover:bg-[#11194A] transition-colors"
+                className="inline-flex items-center px-5 py-2.5 bg-[#0C2054] hover:bg-[#08163B] text-white font-semibold rounded-full text-sm shadow-sm hover:shadow transition-all cursor-pointer"
               >
-                {t("nav.register", { ns: "common" })}
+                {t("nav.getStarted", { ns: "common", defaultValue: "Get Started" })}
               </Link>
               {isInstallable && (
                 <button

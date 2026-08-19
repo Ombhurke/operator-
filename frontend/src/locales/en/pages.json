@@ -1,7 +1,10 @@
 {
   "landing": {
     "title": "Welcome to Tractor Seva",
-    "subtitle": "Find Your Ideal Harvester & Operator",
+    "subtitle": "Empowering the agriculture industry with tech-driven harvester solutions. Book verified machinery, track real-time operations, and scale your harvest with precision.",
+    "agriNetworkBadge": "Reliable Agricultural Partners",
+    "bookHarvester": "Book a Harvester",
+    "viewMarketplace": "View Marketplace",
     "exploreOperators": "Explore Operators",
     "exploreHarvesters": "Explore Harvesters",
     "exploreDashboard": "Explore Dashboard",
