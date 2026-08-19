@@ -820,8 +820,11 @@ app.post('/api/auth/google', authLimiter, async (req, res) => {
       isNewUser
     });
   } catch (error) {
-    console.error('Error verifying Google token:', error.message);
-    res.status(400).json({ error: 'Authentication failed: Invalid Google ID token.' });
+    console.error('Error in /api/auth/google:', error);
+    if (error.message && (error.message.includes('tenant') || error.message.includes('connect') || error.message.includes('database') || error.code === 'XX000')) {
+      return res.status(500).json({ error: 'Database connection failed: The database is offline or paused. Please restore or configure your database.' });
+    }
+    res.status(400).json({ error: 'Authentication failed: ' + error.message });
   }
 });
 
@@ -3684,6 +3687,8 @@ app.post('/api/admin/blogs/generate', authenticateToken, isAdmin, async (req, re
     return res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server. Please add it to your server/.env file.' });
   }
 
+  const modelName = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
+
   const prompt = `You are an expert agriculture content writer and professional blog author for the Tractor Sewa platform.
 Write a highly engaging, informative, and practical blog post in English. It should read like a premium, narrative article, not an academic document. It must connect with machine owners, tractor/harvester operators, and farmers.
 
@@ -3721,8 +3726,9 @@ Do not wrap the JSON in markdown code blocks. Return raw JSON text only.`;
   let generatedText = '';
 
   try {
+    logger.info(`Generating blog strictly using Gemini model: ${modelName}`);
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
       {
         method: 'POST',
         headers: {
@@ -3750,13 +3756,13 @@ Do not wrap the JSON in markdown code blocks. Return raw JSON text only.`;
     if (!response.ok) {
       geminiFailed = true;
       const errorText = await response.text();
-      logger.error('Gemini API Error: ' + errorText);
+      logger.error(`Gemini API (${modelName}) Error: ${errorText}`);
       try {
         const errorJson = JSON.parse(errorText);
         const code = errorJson.error?.code;
         const status = errorJson.error?.status;
         const msg = errorJson.error?.message || '';
-        
+
         if (code === 503 || status === 'UNAVAILABLE' || msg.includes('overloaded') || msg.includes('demand')) {
           geminiErrorReason = 'MODEL IS BUSY (503 Service Unavailable)';
         } else if (code === 429 || status === 'RESOURCE_EXHAUSTED' || msg.includes('limit') || msg.includes('exhausted')) {
@@ -3780,7 +3786,7 @@ Do not wrap the JSON in markdown code blocks. Return raw JSON text only.`;
       }
     }
   } catch (error) {
-    logger.error('Gemini call failed with exception: ' + error.stack);
+    logger.error(`Gemini call (${modelName}) failed with exception: ` + error.stack);
     geminiFailed = true;
     geminiErrorReason = error.message;
   }
