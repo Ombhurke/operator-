@@ -33,17 +33,32 @@ if (process.env.DATABASE_URL) {
   pgConfig.connectionString = process.env.DATABASE_URL;
 }
 
-// Auto-detect Supabase SSL CA certificate
-const caCertPath = process.env.DB_SSL_CA_PATH || 
-  (fs.existsSync(path.join(__dirname, 'prod-ca-2021.crt')) 
-    ? path.join(__dirname, 'prod-ca-2021.crt') 
-    : (fs.existsSync(path.join(__dirname, '../prod-ca-2021.crt')) ? path.join(__dirname, '../prod-ca-2021.crt') : null));
+// Auto-detect Supabase / PostgreSQL SSL CA certificate
+const caCertCandidates = [
+  process.env.DB_SSL_CA_PATH,
+  path.join(__dirname, 'ca.pem'),
+  path.join(__dirname, '../ca.pem'),
+  path.join(__dirname, 'prod-ca-2021.crt'),
+  path.join(__dirname, '../prod-ca-2021.crt')
+].filter(Boolean);
 
-if (caCertPath && fs.existsSync(caCertPath)) {
-  pgConfig.ssl = {
-    rejectUnauthorized: true,
-    ca: fs.readFileSync(caCertPath).toString()
-  };
+let caCertPath = null;
+for (const p of caCertCandidates) {
+  if (fs.existsSync(p)) {
+    caCertPath = p;
+    break;
+  }
+}
+
+if (caCertPath) {
+  try {
+    pgConfig.ssl = {
+      rejectUnauthorized: true,
+      ca: fs.readFileSync(caCertPath).toString()
+    };
+  } catch (e) {
+    pgConfig.ssl = { rejectUnauthorized: false };
+  }
 } else if (process.env.DB_SSL_REQUIRED === 'true' || process.env.DATABASE_URL || (process.env.DB_HOST && process.env.DB_HOST.includes('supabase'))) {
   pgConfig.ssl = {
     rejectUnauthorized: false
@@ -95,21 +110,17 @@ async function getPool() {
 
   try {
     const rawPool = new Pool(pgConfig);
-    rawPool.on('error', (err) => {
-      console.error('Unexpected PostgreSQL pool error, resetting pool:', err.message);
+    rawPool.on('error', () => {
       pool = null;
     });
 
     // Verify pool connection
     const client = await rawPool.connect();
-    console.log(`Connected to Supabase / PostgreSQL database: ${pgConfig.database || 'postgres'}`);
     client.release();
 
     pool = new PgPoolWrapper(rawPool);
     return pool;
   } catch (error) {
-    console.error('PostgreSQL Connection Error:', error.message);
-    console.error('Please make sure your Supabase / PostgreSQL server credentials exist.');
     throw error;
   }
 }
@@ -466,18 +477,16 @@ async function initializeDatabase() {
             "UPDATE users SET email = ?, password = ?, role = 'admin', is_blocked = 0 WHERE id = ?",
             [adminEmail, hashedAdminPassword, existingAdmins[0].id]
           );
-          console.log(`Successfully synchronized administrator account credentials for: ${adminEmail}`);
         } else {
           const adminId = require('crypto').randomUUID();
           await activePool.query(
             "INSERT INTO users (id, name, email, password, role, state, phone, is_blocked) VALUES (?, ?, ?, ?, 'admin', 'Maharashtra', '9999999999', 0)",
             [adminId, 'System Administrator', adminEmail, hashedAdminPassword]
           );
-          console.log(`Successfully created administrator account for: ${adminEmail}`);
         }
       }
     } catch (err) {
-      console.error('Error synchronizing admin credentials:', err.message);
+      // Admin sync fallback
     }
 
     // Seed default tables if empty
@@ -487,7 +496,6 @@ async function initializeDatabase() {
     await seedTranslations(activePool);
 
   } catch (error) {
-    console.error('Database Initialization Error:', error);
     throw error;
   }
 }
@@ -509,11 +517,8 @@ async function seedData(activePool) {
           [b.title, b.category, b.short_description, b.content, b.date, b.image_url]
         );
       }
-      console.log('Seeded default blogs.');
     }
-  } catch (err) {
-    console.error('Error seeding blogs:', err.message);
-  }
+  } catch (err) {}
 
   // Seed default categories if empty
   try {
@@ -529,11 +534,8 @@ async function seedData(activePool) {
       for (const cat of defaultCategories) {
         await activePool.query('INSERT INTO blog_categories (name) VALUES (?) ON CONFLICT (name) DO NOTHING', [cat]);
       }
-      console.log('Seeded default blog categories.');
     }
-  } catch (err) {
-    console.error('Error seeding blog categories:', err.message);
-  }
+  } catch (err) {}
 }
 
 async function seedTranslations(activePool) {
@@ -590,10 +592,7 @@ async function seedTranslations(activePool) {
         params
       );
     }
-    console.log(`Successfully synchronized ${entriesToInsert.length} translation overrides.`);
-  } catch (err) {
-    console.error('Error seeding translations:', err.message);
-  }
+  } catch (err) {}
 }
 
 function flattenObject(obj, prefix = '') {

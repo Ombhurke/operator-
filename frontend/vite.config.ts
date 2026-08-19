@@ -45,8 +45,9 @@ function downloadBackgroundVideos() {
 
     try {
       log(`Downloading via curl: ${video.name}...`)
-      // Run curl.exe with standard browser headers and follow redirect flag (-L)
-      const cmd = `curl.exe -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" -e "https://mixkit.co/" -L "${video.url}" -o "${dest}"`
+      // Run curl with standard browser headers and follow redirect flag (-L)
+      const curlBin = process.platform === 'win32' ? 'curl.exe' : 'curl';
+      const cmd = `${curlBin} -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" -e "https://mixkit.co/" -L "${video.url}" -o "${dest}"`
       execSync(cmd, { stdio: 'ignore' })
       if (fs.existsSync(dest) && fs.statSync(dest).size > 0) {
         log(`Downloaded local asset via curl: ${video.name} (${fs.statSync(dest).size} bytes)`)
@@ -60,8 +61,12 @@ function downloadBackgroundVideos() {
   })
 }
 
-// Trigger loop video downloads
-downloadBackgroundVideos();
+// Trigger loop video downloads safely
+try {
+  downloadBackgroundVideos();
+} catch (e: any) {
+  log(`Background video downloader skipped: ${e.message}`);
+}
 
 function copyStaticAssets() {
   log('Starting custom assets copy...');
