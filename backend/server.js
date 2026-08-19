@@ -26,13 +26,43 @@ const JWT_SECRET = process.env.JWT_SECRET;
 
 // 1. Environment Variables Check
 if (!process.env.DATABASE_URL && (!process.env.DB_HOST || !process.env.DB_USER || !process.env.DB_PASSWORD)) {
-  console.error('FATAL: Database configuration missing. Please set DATABASE_URL or (DB_HOST, DB_USER, DB_PASSWORD) in backend/.env');
   process.exit(1);
 }
 
 if (!process.env.JWT_SECRET) {
-  console.error('FATAL: Environment variable JWT_SECRET is not set');
   process.exit(1);
+}
+
+if (JWT_SECRET.length < 32) {
+  process.exit(1);
+}
+
+// 2. Structured Logger with Winston (File-only in production to prevent endpoint/data leaks on console)
+const logTransports = [
+  new winston.transports.File({ filename: 'logs/error.log', level: 'error' }),
+  new winston.transports.File({ filename: 'logs/combined.log' })
+];
+
+if (process.env.DEBUG === 'true' || process.env.NODE_ENV === 'development_verbose') {
+  logTransports.push(new winston.transports.Console({ format: winston.format.simple() }));
+}
+
+const logger = winston.createLogger({
+  level: 'info',
+  format: winston.format.json(),
+  defaultMeta: { service: 'tractor-seva-api' },
+  transports: logTransports,
+});
+
+// 3. Uploads directory setup
+const os = require('os');
+const uploadsDir = process.env.UPLOADS_DIR || path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadsDir)) {
+  try {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+  } catch (err) {
+    logger.error('Failed to create uploads directory: ' + err.message);
+  }
 }
 
 // Initialize Supabase Client if credentials are available
@@ -49,9 +79,6 @@ if (supabaseUrl && supabaseServiceKey) {
       autoRefreshToken: false
     }
   });
-  console.log('Supabase storage client initialized successfully.');
-} else {
-  console.log('Supabase storage client skipped (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not provided).');
 }
 
 // Initialize AWS S3 Client if credentials are provided
@@ -69,7 +96,6 @@ if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
       secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
     }
   });
-  console.log(`AWS S3 storage client initialized successfully for bucket: ${s3BucketName} (${s3Region}).`);
 }
 
 /**
@@ -87,7 +113,7 @@ async function uploadToStorage(fileBuffer, mimeType, keyPath) {
       await s3Client.send(command);
       return `https://${s3BucketName}.s3.${s3Region}.amazonaws.com/${keyPath}`;
     } catch (err) {
-      console.error('AWS S3 Upload failed, falling back:', err.message);
+      logger.error('AWS S3 Upload failed, falling back: ' + err.message);
     }
   }
 
@@ -101,7 +127,7 @@ async function uploadToStorage(fileBuffer, mimeType, keyPath) {
         return `${supabaseUrl}/storage/v1/object/public/${supabaseBucket}/${keyPath}`;
       }
     } catch (err) {
-      console.error('Supabase storage upload failed:', err.message);
+      logger.error('Supabase storage upload failed: ' + err.message);
     }
   }
 
@@ -131,9 +157,7 @@ async function getImageUrl(filePath) {
       try {
         const urlObj = new URL(filePath);
         s3Key = decodeURIComponent(urlObj.pathname.substring(1));
-      } catch (e) {
-        console.error('Failed to parse S3 URL:', e);
-      }
+      } catch (e) {}
     } else if (filePath.startsWith('https://')) {
       // External HTTPS URL not related to our S3 — return as-is
       return filePath;
@@ -147,7 +171,6 @@ async function getImageUrl(filePath) {
       const presignedUrl = await getSignedUrl(s3Client, command, { expiresIn: 86400 });
       return presignedUrl;
     } catch (err) {
-      console.error('AWS S3 Presigned URL error:', err.message);
       return `https://${s3BucketName}.s3.${s3Region}.amazonaws.com/${s3Key}`;
     }
   }
@@ -157,17 +180,12 @@ async function getImageUrl(filePath) {
 
   if (supabase) {
     try {
-      const { data, error } = await supabase.storage.from(supabaseBucket).createSignedUrl(s3Key, 3600);
-      if (!error && data) return data.signedUrl;
+      const { data } = supabase.storage.from(supabaseBucket).getPublicUrl(s3Key);
+      if (data && data.publicUrl) return data.publicUrl;
     } catch (e) {}
   }
 
   return `/uploads/${s3Key.replace(/[\/\\]/g, '_')}`;
-}
-
-if (JWT_SECRET.length < 32) {
-  console.error('FATAL: JWT_SECRET must be at least 32 characters long');
-  process.exit(1);
 }
 
 // Middlewares
@@ -264,19 +282,6 @@ const adminBulkUploadLimiter = rateLimit({
 
 app.use('/api/', apiLimiter);
 
-
-// Structured Logger with Winston
-const logger = winston.createLogger({
-  level: 'info',
-  format: winston.format.json(),
-  defaultMeta: { service: 'tractor-seva-api' },
-  transports: [
-    new winston.transports.File({ filename: 'logs/error.log', level: 'error' }),
-    new winston.transports.File({ filename: 'logs/combined.log' }),
-    new winston.transports.Console({ format: winston.format.simple() })
-  ],
-});
-
 // Reusable Security and Monitoring Logger
 async function logSecurityEvent(eventType, severity, username, ipAddress, description, requestUrl = null, userAgent = null, metadata = null) {
   try {
@@ -286,10 +291,10 @@ async function logSecurityEvent(eventType, severity, username, ipAddress, descri
       [eventType, severity, username, ipAddress, requestUrl, userAgent, description, metaStr]
     );
   } catch (error) {
-    console.error('Failed to write security log to database:', error);
+    logger.error('Failed to write security log to database: ' + error.message);
   }
 
-  // Dual-logging to Winston files & console
+  // Structured logging to Winston log files
   const winstonMsg = `[SECURITY EVENT] ${eventType} [${severity.toUpperCase()}] - User: ${username || 'Anonymous'} | IP: ${ipAddress || 'unknown'} | URL: ${requestUrl || 'N/A'} - ${description}`;
   if (severity === 'critical' || severity === 'high') {
     logger.error(winstonMsg, { metadata });
@@ -323,33 +328,11 @@ async function logSecurityEvent(eventType, severity, username, ipAddress, descri
         logger.warn(`[SECURITY ALERT] Multiple Failed Login Attempts detected for ${username} from IP ${ipAddress}`);
       }
     } catch (e) {
-      console.error('Brute force checking failed:', e);
+      logger.error('Brute force checking failed: ' + e.message);
     }
   }
 }
 
-// Request Logger Middleware
-app.use((req, res, next) => {
-  logger.info(`${new Date().toISOString()} - ${req.method} ${req.url}`);
-  if (req.body && Object.keys(req.body).length > 0) {
-    const bodyCopy = { ...req.body };
-    if (bodyCopy.password) bodyCopy.password = '[REDACTED]';
-    logger.info('Body', bodyCopy);
-  }
-  next();
-});
-
-// Create uploads directory if not exists
-const os = require('os');
-const uploadsDir = process.env.UPLOADS_DIR || path.join(__dirname, 'uploads');
-
-if (!fs.existsSync(uploadsDir)) {
-  try {
-    fs.mkdirSync(uploadsDir, { recursive: true });
-  } catch (err) {
-    console.error('Failed to create uploads directory:', err.message);
-  }
-}
 // Serve uploads statically
 app.use('/uploads', express.static(uploadsDir));
 
@@ -430,15 +413,12 @@ const authenticateToken = (req, res, next) => {
         state: user.state,
         phone: user.phone,
         bio: user.bio,
-        imagePath: user.image_path
+        imagePath: await getImageUrl(user.image_path)
       };
-
-      // Log the authenticated request details
-      logger.info(`Authenticated request by: ${req.user.name} (${req.user.email}), Role: ${req.user.role}, Image: ${req.user.imagePath || 'None'}`);
 
       next();
     } catch (error) {
-      console.error('Error verifying token user:', error);
+      logger.error('Error verifying token user: ' + error.message);
       return res.status(500).json({ error: 'Internal Server Error' });
     }
   });
@@ -464,7 +444,7 @@ const getOptionalUser = async (req) => {
       state: user.state,
       phone: user.phone,
       bio: user.bio,
-      imagePath: user.image_path
+      imagePath: await getImageUrl(user.image_path)
     };
   } catch (err) {
     return null;
@@ -568,7 +548,7 @@ app.post('/api/upload', authenticateToken, (req, res) => {
 
       res.json({ url: publicUrl });
     } catch (error) {
-      console.error('Upload handler error:', error);
+      logger.error('Upload handler error:', error);
       if (fs.existsSync(localPath)) {
         fs.unlinkSync(localPath);
       }
@@ -637,7 +617,7 @@ app.post('/api/auth/register', authLimiter, validateRegister, async (req, res) =
       const today = new Date().toISOString().slice(0, 10);
       await db.query('INSERT INTO login_logs (user_id, login_date) VALUES (?, ?) ON CONFLICT DO NOTHING', [userId, today]);
     } catch (err) {
-      console.error('Failed to log signup activity:', err);
+      logger.error('Failed to log signup activity:', err);
     }
     res.cookie('token', token, {
       httpOnly: true,
@@ -647,7 +627,7 @@ app.post('/api/auth/register', authLimiter, validateRegister, async (req, res) =
     });
     res.status(201).json({ token, user: { id: userId, name, email, role: 'user' } });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -690,7 +670,7 @@ app.post('/api/auth/login', authLimiter, validateLogin, async (req, res) => {
       const today = new Date().toISOString().slice(0, 10);
       await db.query('INSERT INTO login_logs (user_id, login_date) VALUES (?, ?) ON CONFLICT DO NOTHING', [user.id, today]);
     } catch (err) {
-      console.error('Failed to log login activity:', err);
+      logger.error('Failed to log login activity:', err);
     }
     
     // Log successful login
@@ -705,7 +685,7 @@ app.post('/api/auth/login', authLimiter, validateLogin, async (req, res) => {
     });
     res.json({ token, user: { id: user.id, name: user.name, email: user.email, role: user.role } });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     await logSecurityEvent('API Errors', 'high', email, req.ip, `Login server error: ${error.message}`, req.originalUrl, req.headers['user-agent']);
     res.status(500).json({ error: 'Internal Server Error' });
   }
@@ -793,7 +773,7 @@ app.post('/api/auth/google', authLimiter, async (req, res) => {
       const today = new Date().toISOString().slice(0, 10);
       await db.query('INSERT INTO login_logs (user_id, login_date) VALUES (?, ?) ON CONFLICT DO NOTHING', [userId, today]);
     } catch (err) {
-      console.error('Failed to log Google login activity:', err);
+      logger.error('Failed to log Google login activity:', err);
     }
 
     // 5. Generate session token
@@ -820,7 +800,7 @@ app.post('/api/auth/google', authLimiter, async (req, res) => {
       isNewUser
     });
   } catch (error) {
-    console.error('Error verifying Google token:', error.message);
+    logger.error('Error verifying Google token:', error.message);
     res.status(400).json({ error: 'Authentication failed: Invalid Google ID token.' });
   }
 });
@@ -829,7 +809,6 @@ app.post('/api/auth/google', authLimiter, async (req, res) => {
 const webpush = require('web-push');
 
 if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
-  console.log('VAPID environment keys are missing. Generating fresh VAPID keys...');
   try {
     const keys = webpush.generateVAPIDKeys();
     process.env.VAPID_PUBLIC_KEY = keys.publicKey;
@@ -843,17 +822,14 @@ if (!process.env.VAPID_PUBLIC_KEY || !process.env.VAPID_PRIVATE_KEY) {
     try {
       if (fs.existsSync(targetPath)) {
         fs.appendFileSync(targetPath, `\nVAPID_PUBLIC_KEY=${keys.publicKey}\nVAPID_PRIVATE_KEY=${keys.privateKey}\n`);
-        console.log(`VAPID keys automatically appended to: ${targetPath}`);
       } else {
         fs.writeFileSync(targetPath, `VAPID_PUBLIC_KEY=${keys.publicKey}\nVAPID_PRIVATE_KEY=${keys.privateKey}\n`);
-        console.log(`Created new .env file with VAPID keys at: ${targetPath}`);
       }
     } catch (writeErr) {
-      console.warn(`Could not save VAPID keys to file (expected in read-only production environments): ${writeErr.message}`);
-      console.warn('Please configure VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY directly in your hosting provider dashboard.');
+      // Ignored in read-only production environments
     }
   } catch (err) {
-    console.error('Failed to generate VAPID keys:', err.message);
+    logger.error('Failed to generate VAPID keys: ' + err.message);
   }
 }
 
@@ -863,7 +839,6 @@ if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
     process.env.VAPID_PUBLIC_KEY,
     process.env.VAPID_PRIVATE_KEY
   );
-  console.log('Web Push VAPID configuration initialized.');
 }
 
 // Helper function to send push notifications to a user
@@ -890,15 +865,14 @@ const sendPushNotification = async (userId, title, body, url = '/dashboard') => 
       webpush.sendNotification(pushSubscription, payload)
         .catch(async (err) => {
           if (err.statusCode === 410 || err.statusCode === 404) {
-            console.log(`Pruning expired/revoked subscription endpoint ID: ${sub.id}`);
             await db.query('DELETE FROM user_push_subscriptions WHERE id = ?', [sub.id]);
           } else {
-            console.error(`Web Push sending failed for subscription ID ${sub.id}:`, err.message);
+            logger.error(`Web Push sending failed for subscription ID ${sub.id}: ` + err.message);
           }
         });
     }
   } catch (err) {
-    console.error('Error in sendPushNotification helper:', err);
+    logger.error('Error in sendPushNotification helper: ' + err.message);
   }
 };
 
@@ -936,7 +910,7 @@ app.post('/api/notifications/subscribe', authenticateToken, async (req, res) => 
 
     res.status(201).json({ message: 'Subscribed to push notifications successfully.' });
   } catch (err) {
-    console.error('Error registering push subscription:', err);
+    logger.error('Error registering push subscription:', err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -952,7 +926,7 @@ app.post('/api/notifications/unsubscribe', async (req, res) => {
     await db.query('DELETE FROM user_push_subscriptions WHERE endpoint = ?', [endpoint]);
     res.json({ message: 'Unsubscribed from push notifications successfully.' });
   } catch (err) {
-    console.error('Error unsubscribing push notifications:', err);
+    logger.error('Error unsubscribing push notifications:', err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -968,7 +942,7 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
       const today = new Date().toISOString().slice(0, 10);
       await db.query('INSERT INTO login_logs (user_id, login_date) VALUES (?, ?) ON CONFLICT DO NOTHING', [req.user.id, today]);
     } catch (err) {
-      console.error('Failed to log active session:', err);
+      logger.error('Failed to log active session:', err);
     }
 
     if (users[0].is_blocked) {
@@ -991,7 +965,7 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
       }
     });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1058,7 +1032,7 @@ app.put('/api/profile', authenticateToken, async (req, res) => {
 
     res.json({ message: 'Profile updated successfully' });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1071,7 +1045,7 @@ app.get('/api/users/:id', authenticateToken, async (req, res) => {
     }
     res.json(users[0]);
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1159,8 +1133,10 @@ app.get('/api/operators', async (req, res) => {
   try {
     const [rows] = await db.query(queryStr, queryParams);
     // Parse machine expertise array back to array object
-    const parsedRows = rows.map(r => ({
+    const parsedRows = await Promise.all(rows.map(async r => ({
       ...r,
+      image_path: await getImageUrl(r.image_path),
+      ownerProfilePic: await getImageUrl(r.ownerProfilePic),
       avgRating: parseFloat(r.avgRating || 0).toFixed(1),
       ratingCount: parseInt(r.ratingCount || 0),
       descriptionTranslations: typeof r.description_translations === 'string' ? JSON.parse(r.description_translations || '{}') : (r.description_translations || {}),
@@ -1169,10 +1145,10 @@ app.get('/api/operators', async (req, res) => {
       verificationFeedback: r.verification_feedback,
       verification_status: r.verification_status,
       verification_feedback: r.verification_feedback
-    }));
+    })));
     res.json(parsedRows);
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1196,8 +1172,9 @@ app.get('/api/operators/:id', async (req, res) => {
     }
     res.json({
       ...op,
+      image_path: await getImageUrl(op.image_path),
       ownerName: op.ownerName,
-      ownerProfilePic: op.ownerProfilePic,
+      ownerProfilePic: await getImageUrl(op.ownerProfilePic),
       descriptionTranslations: typeof op.description_translations === 'string' ? JSON.parse(op.description_translations || '{}') : (op.description_translations || {}),
       machineExpertise: (function(val) { if (typeof val !== 'string') return val || []; try { return JSON.parse(val || '[]'); } catch(e) { return [val]; } })(op.machine_expertise),
       verificationStatus: op.verification_status,
@@ -1206,7 +1183,7 @@ app.get('/api/operators/:id', async (req, res) => {
       verification_feedback: op.verification_feedback
     });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1242,7 +1219,7 @@ app.post('/api/operators', authenticateToken, async (req, res) => {
         const translations = await getTranslations(cleanDescription);
         descTranslationsStr = JSON.stringify(translations);
       } catch (err) {
-        console.error("Translation error:", err);
+        logger.error("Translation error:", err);
       }
     }
 
@@ -1267,7 +1244,7 @@ app.post('/api/operators', authenticateToken, async (req, res) => {
 
     res.status(201).json({ message: 'Operator profile saved successfully' });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1375,7 +1352,7 @@ app.post('/api/operators/verify-id', authenticateToken, (req, res, next) => {
     res.json({ message: 'Identity verification files uploaded and consent audit logged successfully.' });
   } catch (error) {
     await conn.rollback();
-    console.error('Error in operator verify-id:', error);
+    logger.error('Error in operator verify-id:', error);
     res.status(500).json({ error: 'Failed to verify identity. Please try again.' });
   } finally {
     conn.release();
@@ -1465,7 +1442,7 @@ app.get('/api/harvesters', async (req, res) => {
 
   try {
     const [rows] = await db.query(queryStr, queryParams);
-    const formattedRows = rows.map(r => ({
+    const formattedRows = await Promise.all(rows.map(async r => ({
       id: r.id,
       userId: r.user_id,
       machineName: r.machine_name,
@@ -1478,9 +1455,9 @@ app.get('/api/harvesters', async (req, res) => {
       whatsapp: r.whatsapp,
       description: r.description,
       descriptionTranslations: typeof r.description_translations === 'string' ? JSON.parse(r.description_translations || '{}') : (r.description_translations || {}),
-      imagePath: r.image_path,
+      imagePath: await getImageUrl(r.image_path),
       ownerName: r.ownerName,
-      ownerProfilePic: r.ownerProfilePic,
+      ownerProfilePic: await getImageUrl(r.ownerProfilePic),
       avgRating: parseFloat(r.avgRating || 0).toFixed(1),
       ratingCount: parseInt(r.ratingCount || 0),
       verificationStatus: r.verification_status,
@@ -1495,10 +1472,10 @@ app.get('/api/harvesters', async (req, res) => {
       engineMake: r.engine_make,
       engineModel: r.engine_model,
       serviceHotlineNo: r.service_hotline_no
-    }));
+    })));
     res.json(formattedRows);
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1533,9 +1510,9 @@ app.get('/api/harvesters/:id', async (req, res) => {
       whatsapp: r.whatsapp,
       description: r.description,
       descriptionTranslations: typeof r.description_translations === 'string' ? JSON.parse(r.description_translations || '{}') : (r.description_translations || {}),
-      imagePath: r.image_path,
+      imagePath: await getImageUrl(r.image_path),
       ownerName: r.ownerName,
-      ownerProfilePic: r.ownerProfilePic,
+      ownerProfilePic: await getImageUrl(r.ownerProfilePic),
       serialNo: r.serial_no,
       chassisNo: r.chassis_no,
       mfgMonthYear: r.mfg_month_year,
@@ -1550,7 +1527,7 @@ app.get('/api/harvesters/:id', async (req, res) => {
       verification_feedback: r.verification_feedback
     });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1601,7 +1578,7 @@ app.post('/api/harvesters', authenticateToken, async (req, res) => {
         const translations = await getTranslations(cleanDescription);
         descTranslationsStr = JSON.stringify(translations);
       } catch (err) {
-        console.error("Translation error:", err);
+        logger.error("Translation error:", err);
       }
     }
 
@@ -1633,7 +1610,7 @@ app.post('/api/harvesters', authenticateToken, async (req, res) => {
     );
     res.status(201).json({ message: 'Harvester listed successfully' });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1696,7 +1673,7 @@ app.put('/api/harvesters/:id', authenticateToken, async (req, res) => {
         const translations = await getTranslations(cleanDescription);
         descTranslationsStr = JSON.stringify(translations);
       } catch (err) {
-        console.error("Translation error:", err);
+        logger.error("Translation error:", err);
       }
     } else if (!cleanDescription) {
       descTranslationsStr = null;
@@ -1729,7 +1706,7 @@ app.put('/api/harvesters/:id', authenticateToken, async (req, res) => {
     );
     res.json({ message: 'Harvester updated successfully' });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1765,7 +1742,7 @@ app.delete('/api/harvesters/:id', authenticateToken, async (req, res) => {
       conn.release();
     }
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1833,7 +1810,7 @@ app.get('/api/requests', authenticateToken, async (req, res) => {
     }));
     res.json(formattedRows);
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1867,7 +1844,7 @@ app.get('/api/requests/:id', authenticateToken, async (req, res) => {
       requesterProfilePic: r.requesterProfilePic
     });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1912,7 +1889,7 @@ app.post('/api/requests', authenticateToken, async (req, res) => {
     );
     res.status(201).json({ message: 'Requirement posted successfully' });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1933,7 +1910,7 @@ app.delete('/api/requests/:id', authenticateToken, async (req, res) => {
     await db.query('DELETE FROM requests WHERE id = ?', [req.params.id]);
     res.json({ message: 'Requirement deleted successfully' });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -1949,7 +1926,7 @@ app.get('/api/messages', authenticateToken, async (req, res) => {
       try {
         await db.query('UPDATE messages SET is_read = 1 WHERE sender_id = ? AND receiver_id = ? AND is_read = 0', [chatPartnerId, currentUserId]);
       } catch (err) {
-        console.error('Failed to mark messages as read:', err);
+        logger.error('Failed to mark messages as read:', err);
       }
 
       // Fetch conversation messages between current user and partner
@@ -1992,7 +1969,7 @@ app.get('/api/messages', authenticateToken, async (req, res) => {
 
     res.json(chatPartners);
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2020,12 +1997,12 @@ app.post('/api/messages', authenticateToken, async (req, res) => {
       const bodyPreview = cleanContent.length > 100 ? `${cleanContent.substring(0, 97)}...` : cleanContent;
       await sendPushNotification(receiverId, `New message from ${senderName}`, bodyPreview, '/messages');
     } catch (pushErr) {
-      console.error('Failed to send chat push notification:', pushErr.message);
+      logger.error('Failed to send chat push notification:', pushErr.message);
     }
 
     res.status(201).json(newMessage[0]);
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2042,7 +2019,7 @@ app.get('/api/messages/unread', authenticateToken, async (req, res) => {
     `, [req.user.id]);
     res.json(rows);
   } catch (err) {
-    console.error(err);
+    logger.error(err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2056,7 +2033,7 @@ app.put('/api/messages/unread/mark-read', authenticateToken, async (req, res) =>
     await db.query('UPDATE messages SET is_read = 1 WHERE receiver_id = ? AND id IN (?)', [req.user.id, messageIds]);
     res.json({ message: 'Messages marked as read' });
   } catch (err) {
-    console.error(err);
+    logger.error(err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2104,7 +2081,7 @@ app.get('/api/notifications', authenticateToken, async (req, res) => {
 
     res.json(merged);
   } catch (error) {
-    console.error('Error fetching notifications:', error);
+    logger.error('Error fetching notifications:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2117,7 +2094,7 @@ app.put('/api/notifications/:id/read', authenticateToken, async (req, res) => {
     );
     res.json({ message: 'Notification marked as read' });
   } catch (error) {
-    console.error('Error marking notification as read:', error);
+    logger.error('Error marking notification as read:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2130,7 +2107,7 @@ app.put('/api/notifications/mark-all-read', authenticateToken, async (req, res) 
     );
     res.json({ message: 'All notifications marked as read' });
   } catch (error) {
-    console.error('Error marking all notifications as read:', error);
+    logger.error('Error marking all notifications as read:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2141,7 +2118,7 @@ app.get('/api/blogs/categories', async (req, res) => {
     const [rows] = await db.query('SELECT name FROM blog_categories ORDER BY name ASC');
     res.json(rows.map(row => row.name));
   } catch (error) {
-    console.error('Error fetching blog categories:', error);
+    logger.error('Error fetching blog categories:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2189,7 +2166,7 @@ app.get('/api/blogs', async (req, res) => {
     const [rows] = await db.query(queryStr, queryParams);
     res.json(rows);
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2229,7 +2206,7 @@ app.get('/api/blogs/:id', async (req, res) => {
     blogData.views = (blogData.views || 0) + 1;
     res.json(blogData);
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2250,7 +2227,7 @@ app.post('/api/blogs/:id/like', authenticateToken, async (req, res) => {
     const [countRow] = await db.query('SELECT COUNT(*) as count FROM blog_likes WHERE blog_id = ?', [blogId]);
     res.json({ success: true, likes_count: countRow[0].count });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2286,7 +2263,7 @@ app.post('/api/blogs/:id/comments', authenticateToken, async (req, res) => {
       created_at: new Date().toISOString()
     });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2329,7 +2306,7 @@ app.post('/api/enquiries', enquiryLimiter, async (req, res) => {
 
     res.status(201).json({ message: 'Enquiry submitted successfully' });
   } catch (error) {
-    console.error('Error inserting enquiry:', error);
+    logger.error('Error inserting enquiry:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2346,7 +2323,7 @@ app.get('/api/site-settings', async (req, res) => {
     });
     res.json(settings);
   } catch (error) {
-    console.error('Error fetching settings:', error);
+    logger.error('Error fetching settings:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2364,7 +2341,7 @@ app.put('/api/admin/settings', authenticateToken, isAdmin, async (req, res) => {
     );
     res.json({ message: 'Settings updated successfully' });
   } catch (error) {
-    console.error('Error updating settings:', error);
+    logger.error('Error updating settings:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2383,7 +2360,7 @@ async function isAdmin(req, res, next) {
     }
     next();
   } catch (err) {
-    console.error(err);
+    logger.error(err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 }
@@ -2456,19 +2433,19 @@ app.get('/api/admin/stats', authenticateToken, isAdmin, async (req, res) => {
       totalRequests: parseInt(requests[0].count || 0),
       blockedUsers: parseInt(blocked[0].count || 0),
       loginHistory: loginHistory.map(h => ({ ...h, count: parseInt(h.count || 0) })),
-      performers: performers.map(p => ({
+      performers: await Promise.all(performers.map(async p => ({
         id: p.id,
         name: p.name,
         email: p.email,
-        imagePath: p.imagePath,
+        imagePath: await getImageUrl(p.imagePath),
         createdAt: p.createdAt,
         harvesterCount: parseInt(p.harvesterCount || 0),
         requestCount: parseInt(p.requestCount || 0),
         avgRating: parseFloat(p.avgRating || 0).toFixed(1)
-      }))
+      })))
     });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2487,7 +2464,7 @@ app.get('/api/admin/users', authenticateToken, isAdmin, async (req, res) => {
     `);
     res.json(users);
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2500,7 +2477,7 @@ app.put('/api/admin/users/:id/block', authenticateToken, isAdmin, async (req, re
     await db.query('UPDATE users SET is_blocked = ? WHERE id = ?', [isBlockedVal, req.params.id]);
     res.json({ message: `User ${block ? 'blocked' : 'unblocked'} successfully.` });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2575,7 +2552,7 @@ app.delete('/api/admin/users/:id/data', authenticateToken, isAdmin, async (req, 
     res.json({ message: 'User listings and operator profiles cleared, and account blocked.' });
   } catch (error) {
     await conn.rollback();
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   } finally {
     conn.release();
@@ -2604,7 +2581,7 @@ app.delete('/api/admin/harvesters/:id', authenticateToken, isAdmin, async (req, 
       conn.release();
     }
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2620,7 +2597,7 @@ app.delete('/api/admin/requests/:id', authenticateToken, isAdmin, async (req, re
     res.json({ message: 'Request deleted by administrator.' });
   } catch (error) {
     await conn.rollback();
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   } finally {
     conn.release();
@@ -2637,7 +2614,7 @@ app.put('/api/admin/requests/:id/status', authenticateToken, isAdmin, async (req
     await db.query('UPDATE requests SET status = ? WHERE id = ?', [status, req.params.id]);
     res.json({ message: `Request status updated to ${status} successfully.` });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2688,7 +2665,7 @@ app.get('/api/admin/operators/:id/verification-details', authenticateToken, isAd
       auditLog
     });
   } catch (error) {
-    console.error('Error fetching operator verification details:', error);
+    logger.error('Error fetching operator verification details:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2765,13 +2742,13 @@ app.put('/api/admin/listings/:type/:id/verify', authenticateToken, isAdmin, asyn
       try {
         await sendPushNotification(ownerId, `${type === 'harvester' ? 'Harvester' : 'Operator'} Verification`, notifMessage, '/dashboard');
       } catch (pushErr) {
-        console.error('Failed to send verification push notification:', pushErr.message);
+        logger.error('Failed to send verification push notification:', pushErr.message);
       }
     }
 
     res.json({ message: `${type === 'harvester' ? 'Harvester' : 'Operator'} verification status updated to ${status} successfully.` });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2782,7 +2759,7 @@ app.get('/api/admin/enquiries', authenticateToken, isAdmin, async (req, res) => 
     const [rows] = await db.query('SELECT * FROM enquiries ORDER BY created_at DESC');
     res.json(rows);
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2793,7 +2770,7 @@ app.put('/api/admin/enquiries/:id/status', authenticateToken, isAdmin, async (re
     await db.query('UPDATE enquiries SET status = ? WHERE id = ?', [status, req.params.id]);
     res.json({ message: 'Enquiry status updated successfully.' });
   } catch (error) {
-    console.error(error);
+    logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2848,7 +2825,6 @@ app.get('/api/admin/users/query', authenticateToken, isAdmin, async (req, res) =
     });
 
     const detectedName = nameKeywords.join(' ');
-    console.log(`[NL Query Parser] Raw: "${q}" | Name: "${detectedName}" | State: "${detectedState}" | District: "${detectedDistrict}"`);
 
     let queryStr = `
       SELECT u.id, u.name, u.email, u.role, u.state, u.phone, u.is_blocked, u.created_at,
@@ -2888,7 +2864,7 @@ app.get('/api/admin/users/query', authenticateToken, isAdmin, async (req, res) =
       results
     });
   } catch (error) {
-    console.error(error);
+    logger.error('NL Query Parser error: ' + error.message);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -2937,12 +2913,10 @@ async function deleteFromSupabase(paths) {
   try {
     const { error } = await supabase.storage.from(supabaseBucket).remove(targets);
     if (error) {
-      console.error('Failed to remove files from Supabase:', error);
-    } else {
-      console.log('Successfully removed files from Supabase:', targets);
+      logger.error('Failed to remove files from Supabase: ' + error.message);
     }
   } catch (err) {
-    console.error('Error during Supabase file removal:', err);
+    logger.error('Error during Supabase file removal: ' + err.message);
   }
 }
 
@@ -2955,7 +2929,7 @@ async function logAdminAudit(adminId, adminEmail, action, ip, userAgent, status,
       [auditId, adminId, adminEmail, action, ip || 'unknown', userAgent || null, status, details || null]
     );
   } catch (err) {
-    console.error('Failed to write admin audit log:', err);
+    logger.error('Failed to write admin audit log: ' + err.message);
   }
 }
 
@@ -3191,7 +3165,7 @@ app.post('/api/admin/users/bulk', authenticateToken, isAdmin, adminBulkUploadLim
     }
 
   } catch (error) {
-    console.error('CSV Import System Error:', error);
+    logger.error('CSV Import System Error:', error);
     await logAdminAudit(adminId, adminEmail, 'BULK_IMPORT', ip, userAgent, 'failed', `System error: ${error.message}`);
     return res.status(500).json({ error: 'A system error occurred during CSV parsing or database execution.' });
   } finally {
@@ -3200,7 +3174,7 @@ app.post('/api/admin/users/bulk', authenticateToken, isAdmin, adminBulkUploadLim
       try {
         fs.unlinkSync(filePath);
       } catch (err) {
-        console.error('Failed to unlink uploaded CSV file:', err);
+        logger.error('Failed to unlink uploaded CSV file:', err);
       }
     }
   }
@@ -3212,7 +3186,7 @@ app.get('/api/admin/audit-logs', authenticateToken, isAdmin, async (req, res) =>
     const [logs] = await db.query('SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT 100');
     res.json(logs);
   } catch (err) {
-    console.error('Error fetching admin audit logs:', err);
+    logger.error('Error fetching admin audit logs:', err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -3276,7 +3250,7 @@ app.get('/api/settings', authenticateToken, async (req, res) => {
       showContactInfo: fromDbBool(u.show_contact_info),
     });
   } catch (err) {
-    console.error(err);
+    logger.error(err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -3310,7 +3284,7 @@ app.patch('/api/settings/account', authenticateToken, async (req, res) => {
     );
     res.json({ message: 'Account updated successfully' });
   } catch (err) {
-    console.error(err);
+    logger.error(err);
     res.status(500).json({ error: 'Failed to update account' });
   }
 });
@@ -3333,7 +3307,7 @@ app.post('/api/settings/password', authenticateToken, async (req, res) => {
     await db.query('UPDATE users SET password = ? WHERE id = ?', [hashed, req.user.id]);
     res.json({ message: 'Password changed successfully' });
   } catch (err) {
-    console.error(err);
+    logger.error(err);
     res.status(500).json({ error: 'Failed to change password' });
   }
 });
@@ -3376,7 +3350,7 @@ app.patch('/api/settings/notifications', authenticateToken, async (req, res) => 
       ...mapNotificationSettings(rows[0]),
     });
   } catch (err) {
-    console.error(err);
+    logger.error(err);
     res.status(500).json({ error: 'Failed to update notifications' });
   }
 });
@@ -3395,7 +3369,7 @@ app.patch('/api/settings/privacy', authenticateToken, async (req, res) => {
     );
     res.json({ message: 'Privacy settings updated' });
   } catch (err) {
-    console.error(err);
+    logger.error(err);
     res.status(500).json({ error: 'Failed to update privacy settings' });
   }
 });
@@ -3469,7 +3443,7 @@ app.delete('/api/settings/account', authenticateToken, async (req, res) => {
       conn.release();
     }
   } catch (err) {
-    console.error(err);
+    logger.error(err);
     res.status(500).json({ error: 'Failed to delete account' });
   }
 });
@@ -3548,7 +3522,7 @@ app.post('/api/ratings', authenticateToken, async (req, res) => {
       try {
         await sendPushNotification(targetOwnerId, 'New Post Review', rateNotifMsg, '/dashboard');
       } catch (pushErr) {
-        console.error('Failed to send rating push notification:', pushErr.message);
+        logger.error('Failed to send rating push notification:', pushErr.message);
       }
 
       // 2. Comments count notification
@@ -3576,14 +3550,14 @@ app.post('/api/ratings', authenticateToken, async (req, res) => {
         try {
           await sendPushNotification(targetOwnerId, 'New Post Comment', commentNotifMsg, '/dashboard');
         } catch (pushErr) {
-          console.error('Failed to send comment push notification:', pushErr.message);
+          logger.error('Failed to send comment push notification:', pushErr.message);
         }
       }
     }
 
     res.status(201).json({ message: 'Rating submitted successfully' });
   } catch (error) {
-    console.error('Error submitting rating:', error);
+    logger.error('Error submitting rating:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -3626,7 +3600,7 @@ app.get('/api/ratings/my-score', authenticateToken, async (req, res) => {
 
     res.json({ averageRating, count });
   } catch (error) {
-    console.error('Error fetching user score:', error);
+    logger.error('Error fetching user score:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -3666,7 +3640,7 @@ app.get('/api/ratings', async (req, res) => {
       }))
     });
   } catch (error) {
-    console.error('Error fetching ratings:', error);
+    logger.error('Error fetching ratings:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -3899,7 +3873,7 @@ app.post('/api/admin/blogs/categories', authenticateToken, isAdmin, async (req, 
     await db.query('INSERT INTO blog_categories (name) VALUES (?)', [cleanName]);
     res.status(201).json({ message: 'Category added successfully', name: cleanName });
   } catch (error) {
-    console.error('Error adding category:', error);
+    logger.error('Error adding category:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4062,7 +4036,7 @@ app.delete('/api/admin/operators/:id', authenticateToken, isAdmin, async (req, r
       conn.release();
     }
   } catch (err) {
-    console.error('Error deleting operator:', err);
+    logger.error('Error deleting operator:', err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4078,7 +4052,7 @@ app.delete('/api/admin/blogs/comments/:commentId', authenticateToken, isAdmin, a
     await db.query('DELETE FROM blog_comments WHERE id = ?', [commentId]);
     res.json({ success: true, message: 'Comment deleted successfully by administrator.' });
   } catch (err) {
-    console.error('Error deleting comment:', err);
+    logger.error('Error deleting comment:', err);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4099,7 +4073,7 @@ app.post('/api/faqs', faqLimiter, async (req, res) => {
     );
     res.status(201).json({ message: 'Question submitted successfully. It will be displayed after admin answers it.' });
   } catch (error) {
-    console.error('Error submitting FAQ:', error);
+    logger.error('Error submitting FAQ:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4109,7 +4083,7 @@ app.get('/api/faqs/active', async (req, res) => {
     const [rows] = await db.query("SELECT id, question, answer FROM faqs WHERE status = 'Answered' ORDER BY created_at DESC");
     res.json(rows);
   } catch (error) {
-    console.error('Error fetching active FAQs:', error);
+    logger.error('Error fetching active FAQs:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4119,7 +4093,7 @@ app.get('/api/admin/faqs', authenticateToken, isAdmin, async (req, res) => {
     const [rows] = await db.query('SELECT * FROM faqs ORDER BY created_at DESC');
     res.json(rows);
   } catch (error) {
-    console.error('Error fetching admin FAQs:', error);
+    logger.error('Error fetching admin FAQs:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4144,7 +4118,7 @@ app.put('/api/admin/faqs/:id', authenticateToken, isAdmin, async (req, res) => {
       message: 'FAQ updated successfully'
     });
   } catch (error) {
-    console.error('Error updating FAQ:', error);
+    logger.error('Error updating FAQ:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4165,7 +4139,7 @@ app.delete('/api/admin/faqs/:id', authenticateToken, isAdmin, async (req, res) =
       message: 'FAQ deleted successfully'
     });
   } catch (error) {
-    console.error('Error deleting FAQ:', error);
+    logger.error('Error deleting FAQ:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4192,7 +4166,7 @@ app.get('/api/translations/:lang', async (req, res) => {
 
     res.json(result);
   } catch (error) {
-    console.error('Error fetching all translations for', lang, error);
+    logger.error('Error fetching all translations for', lang, error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4222,7 +4196,7 @@ app.get('/api/translations/:lang/:ns', async (req, res) => {
 
     res.json(result);
   } catch (error) {
-    console.error('Error fetching translations for', lang, ns, error);
+    logger.error('Error fetching translations for', lang, ns, error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4233,7 +4207,7 @@ app.get('/api/translation-overrides', authenticateToken, isAdmin, async (req, re
     const [rows] = await db.query('SELECT lang, namespace, key_path, value FROM translation_overrides');
     res.json(rows);
   } catch (error) {
-    console.error('Error fetching all translation overrides:', error);
+    logger.error('Error fetching all translation overrides:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4266,13 +4240,13 @@ app.put('/api/admin/translation-overrides', authenticateToken, isAdmin, async (r
           );
         }
       } catch (transErr) {
-        console.error('Auto-propagation of translations failed:', transErr.message);
+        logger.error('Auto-propagation of translations failed:', transErr.message);
       }
     }
 
     res.json({ success: true, message: 'Translation override saved successfully.' });
   } catch (error) {
-    console.error('Error saving translation override:', error);
+    logger.error('Error saving translation override:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4291,7 +4265,7 @@ app.delete('/api/admin/translation-overrides', authenticateToken, isAdmin, async
     );
     res.json({ success: true, message: 'Translation override reverted to default.' });
   } catch (error) {
-    console.error('Error deleting translation override:', error);
+    logger.error('Error deleting translation override:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4324,7 +4298,7 @@ async function translateTexts(texts, targetLang) {
           results.push(...chunkResults);
           continue;
         } else {
-          console.warn(`Length mismatch in chunk starting at index ${i}. Expected ${chunk.length}, got ${chunkResults.length}. Falling back to individual translation.`);
+          logger.warn(`Length mismatch in chunk starting at index ${i}. Expected ${chunk.length}, got ${chunkResults.length}. Falling back to individual translation.`);
         }
       }
       
@@ -4345,7 +4319,7 @@ async function translateTexts(texts, targetLang) {
         await new Promise(r => setTimeout(r, 150));
       }
     } catch (error) {
-      console.error(`Failed to translate chunk starting at index ${i}:`, error);
+      logger.error(`Failed to translate chunk starting at index ${i}:`, error);
       results.push(...chunk);
     }
   }
@@ -4379,7 +4353,7 @@ app.get('/api/languages', async (req, res) => {
     }));
     res.json(activeLanguages);
   } catch (error) {
-    console.error('Error fetching active languages:', error);
+    logger.error('Error fetching active languages:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4401,7 +4375,7 @@ app.get('/api/admin/languages/available', authenticateToken, isAdmin, async (req
     ];
     res.json(allIndianLangs);
   } catch (error) {
-    console.error('Error fetching available languages:', error);
+    logger.error('Error fetching available languages:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4442,7 +4416,7 @@ app.post('/api/admin/languages/add', authenticateToken, isAdmin, async (req, res
     
     res.json({ success: true, message: `Language "${lang}" successfully translated and added.` });
   } catch (error) {
-    console.error('Error adding new language:', error);
+    logger.error('Error adding new language:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4480,7 +4454,7 @@ app.post('/api/translate', async (req, res) => {
 
     res.json({ translation: translatedText });
   } catch (error) {
-    console.error('Error in dynamic translation endpoint:', error);
+    logger.error('Error in dynamic translation endpoint:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4537,7 +4511,7 @@ app.get('/api/admin/dashboard-stats', authenticateToken, async (req, res) => {
       recentEvents
     });
   } catch (error) {
-    console.error('Error fetching admin dashboard stats:', error);
+    logger.error('Error fetching admin dashboard stats:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4568,7 +4542,7 @@ app.post('/api/security/report-error', errorReportLimiter, async (req, res) => {
     );
     res.json({ success: true });
   } catch (error) {
-    console.error('Failed to record client error report:', error);
+    logger.error('Failed to record client error report:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4754,7 +4728,7 @@ app.get('/api/admin/security/dashboard', authenticateToken, isAdmin, async (req,
       failedRequests
     });
   } catch (error) {
-    console.error('Error generating security dashboard:', error);
+    logger.error('Error generating security dashboard:', error);
     res.status(500).json({ error: 'Internal Server Error' });
   }
 });
@@ -4794,14 +4768,31 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal Server Error' });
 });
 
+// Serve frontend static files safely
+const frontendDist = path.join(__dirname, '../frontend/dist');
+if (fs.existsSync(frontendDist)) {
+  app.use(express.static(frontendDist));
+  app.get('*', (req, res) => {
+    const indexPath = path.join(frontendDist, 'index.html');
+    if (fs.existsSync(indexPath)) {
+      res.sendFile(indexPath);
+    } else {
+      res.status(404).json({ error: 'Endpoint not found' });
+    }
+  });
+} else {
+  app.get('*', (req, res) => {
+    res.status(404).json({ error: 'Endpoint not found' });
+  });
+}
+
 // Start Server and Initialize Database
 db.initializeDatabase().then(() => {
   app.listen(PORT, () => {
     console.log(`Server is running on port ${PORT}`);
   });
 }).catch(err => {
-  console.error('Failed to start server due to database initialization failure:', err.message);
-  // Still listen so the developer can see the error, and retry logic is easier
+  logger.error('Failed to initialize database on startup: ' + err.message);
   app.listen(PORT, () => {
     console.log(`Server is running on port ${PORT} (Database Offline)`);
   });

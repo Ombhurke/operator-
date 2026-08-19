@@ -10,7 +10,6 @@ async function translateText(text, targetLang) {
 
   const apiKey = process.env.GOOGLE_TRANSLATE_API_KEY;
   if (!apiKey) {
-    console.warn("GOOGLE_TRANSLATE_API_KEY is not set. Skipping translation to avoid exposing PII to public endpoint.");
     return null;
   }
 
@@ -27,7 +26,6 @@ async function translateText(text, targetLang) {
       })
     });
     if (!res.ok) {
-      console.warn(`Translation to ${targetLang} failed with status: ${res.status}`);
       return null;
     }
     const json = await res.json();
@@ -36,7 +34,6 @@ async function translateText(text, targetLang) {
     }
     return null;
   } catch (error) {
-    console.error(`Error translating text to ${targetLang}:`, error.message);
     return null; // Fallback to returning null so DB stays consistent
   }
 }
