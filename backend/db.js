@@ -33,7 +33,7 @@ if (process.env.DATABASE_URL) {
   pgConfig.connectionString = process.env.DATABASE_URL;
 }
 
-// Auto-detect Supabase / PostgreSQL SSL CA certificate
+// Auto-detect PostgreSQL SSL CA certificate
 const caCertCandidates = [
   process.env.DB_SSL_CA_PATH,
   path.join(__dirname, 'ca.pem'),
@@ -59,7 +59,7 @@ if (caCertPath) {
   } catch (e) {
     pgConfig.ssl = { rejectUnauthorized: false };
   }
-} else if (process.env.DB_SSL_REQUIRED === 'true' || process.env.DATABASE_URL || (process.env.DB_HOST && process.env.DB_HOST.includes('supabase'))) {
+} else if (process.env.DB_SSL_REQUIRED === 'true' || process.env.DB_SSL === 'true' || process.env.DATABASE_URL) {
   pgConfig.ssl = {
     rejectUnauthorized: false
   };

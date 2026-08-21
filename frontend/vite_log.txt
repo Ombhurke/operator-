@@ -321,3 +321,15 @@
 [2026-07-27T07:10:51.160Z] browse_matches.mp4 already exists, is non-empty and valid.
 [2026-07-27T07:10:51.161Z] connect_harvested.mp4 already exists, is non-empty and valid.
 [2026-07-27T07:10:51.161Z] Starting custom assets copy...
+[2026-08-19T12:52:05.563Z] Starting downloader via curl...
+[2026-08-19T12:52:05.572Z] operator_search.mp4 already exists, is non-empty and valid.
+[2026-08-19T12:52:05.573Z] harvester_directory.mp4 already exists, is non-empty and valid.
+[2026-08-19T12:52:05.574Z] direct_messaging.mp4 already exists, is non-empty and valid.
+[2026-08-19T12:52:05.575Z] availability_tracking.mp4 already exists, is non-empty and valid.
+[2026-08-19T12:52:05.576Z] requirements_board.mp4 already exists, is non-empty and valid.
+[2026-08-19T12:52:05.577Z] location_filters.mp4 already exists, is non-empty and valid.
+[2026-08-19T12:52:05.577Z] farmer_registration.mp4 already exists, is non-empty and valid.
+[2026-08-19T12:52:05.578Z] post_requirement.mp4 already exists, is non-empty and valid.
+[2026-08-19T12:52:05.579Z] browse_matches.mp4 already exists, is non-empty and valid.
+[2026-08-19T12:52:05.580Z] connect_harvested.mp4 already exists, is non-empty and valid.
+[2026-08-19T12:52:05.581Z] Starting custom assets copy...

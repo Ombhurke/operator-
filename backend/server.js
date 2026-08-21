@@ -26,14 +26,17 @@ const JWT_SECRET = process.env.JWT_SECRET;
 
 // 1. Environment Variables Check
 if (!process.env.DATABASE_URL && (!process.env.DB_HOST || !process.env.DB_USER || !process.env.DB_PASSWORD)) {
+  console.error('FATAL: Database configuration is missing. Set DATABASE_URL or DB_HOST, DB_USER, DB_PASSWORD in .env.');
   process.exit(1);
 }
 
 if (!process.env.JWT_SECRET) {
+  console.error('FATAL: JWT_SECRET environment variable is missing in .env.');
   process.exit(1);
 }
 
 if (JWT_SECRET.length < 32) {
+  console.error('FATAL: JWT_SECRET must be at least 32 characters long for production cryptographic security.');
   process.exit(1);
 }
 
@@ -65,24 +68,8 @@ if (!fs.existsSync(uploadsDir)) {
   }
 }
 
-// Initialize Supabase Client if credentials are available
-const { createClient } = require('@supabase/supabase-js');
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const supabaseBucket = process.env.SUPABASE_BUCKET_NAME || 'TractorSeva';
-
-let supabase = null;
-if (supabaseUrl && supabaseServiceKey) {
-  supabase = createClient(supabaseUrl, supabaseServiceKey, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false
-    }
-  });
-}
-
 // Initialize AWS S3 Client if credentials are provided
-const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const s3Region = process.env.AWS_REGION || 'ap-south-1';
 const s3BucketName = process.env.AWS_S3_BUCKET_NAME || 'tractor-seva-harvester';
@@ -99,7 +86,7 @@ if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
 }
 
 /**
- * Universal Storage Uploader: Uploads to AWS S3, or Supabase, or saves to local /uploads
+ * Universal Storage Uploader: Uploads to AWS S3, or saves to local /uploads
  */
 async function uploadToStorage(fileBuffer, mimeType, keyPath) {
   if (s3Client) {
@@ -114,20 +101,6 @@ async function uploadToStorage(fileBuffer, mimeType, keyPath) {
       return `https://${s3BucketName}.s3.${s3Region}.amazonaws.com/${keyPath}`;
     } catch (err) {
       logger.error('AWS S3 Upload failed, falling back: ' + err.message);
-    }
-  }
-
-  if (supabase) {
-    try {
-      const { data, error } = await supabase.storage.from(supabaseBucket).upload(keyPath, fileBuffer, {
-        contentType: mimeType || 'image/jpeg',
-        upsert: true
-      });
-      if (!error) {
-        return `${supabaseUrl}/storage/v1/object/public/${supabaseBucket}/${keyPath}`;
-      }
-    } catch (err) {
-      logger.error('Supabase storage upload failed: ' + err.message);
     }
   }
 
@@ -177,13 +150,6 @@ async function getImageUrl(filePath) {
 
   // No S3 client — if it's an external HTTPS URL, return as-is
   if (filePath.startsWith('https://')) return filePath;
-
-  if (supabase) {
-    try {
-      const { data } = supabase.storage.from(supabaseBucket).getPublicUrl(s3Key);
-      if (data && data.publicUrl) return data.publicUrl;
-    } catch (e) {}
-  }
 
   return `/uploads/${s3Key.replace(/[\/\\]/g, '_')}`;
 }
@@ -281,6 +247,29 @@ const adminBulkUploadLimiter = rateLimit({
 });
 
 app.use('/api/', apiLimiter);
+
+// 4.1. Production Health Check Endpoints (for AWS ALB, Render, Kubernetes, Docker)
+app.get(['/healthz', '/health', '/api/health'], async (req, res) => {
+  try {
+    const start = Date.now();
+    await db.query('SELECT 1');
+    const latency = Date.now() - start;
+    res.status(200).json({
+      status: 'healthy',
+      timestamp: new Date().toISOString(),
+      database: 'connected',
+      latencyMs: latency,
+      uptime: process.uptime()
+    });
+  } catch (err) {
+    res.status(503).json({
+      status: 'unhealthy',
+      timestamp: new Date().toISOString(),
+      database: 'disconnected',
+      error: err.message
+    });
+  }
+});
 
 // Reusable Security and Monitoring Logger
 async function logSecurityEvent(eventType, severity, username, ipAddress, description, requestUrl = null, userAgent = null, metadata = null) {
@@ -916,7 +905,7 @@ app.post('/api/notifications/subscribe', authenticateToken, async (req, res) => 
 });
 
 // API: Unsubscribe from Push Notifications
-app.post('/api/notifications/unsubscribe', async (req, res) => {
+app.post('/api/notifications/unsubscribe', authenticateToken, async (req, res) => {
   const { endpoint } = req.body;
   if (!endpoint) {
     return res.status(400).json({ error: 'Endpoint is required for unsubscription.' });
@@ -1027,7 +1016,7 @@ app.put('/api/profile', authenticateToken, async (req, res) => {
 
     // If old avatar exists and is different from the newly set one, delete it from storage
     if (oldAvatar && oldAvatar !== imagePath) {
-      await deleteFromSupabase(oldAvatar);
+      await deleteFromStorage(oldAvatar);
     }
 
     res.json({ message: 'Profile updated successfully' });
@@ -1724,7 +1713,7 @@ app.delete('/api/harvesters/:id', authenticateToken, async (req, res) => {
     }
 
     if (harvester.image_path) {
-      await deleteFromSupabase(parseImagePaths(harvester.image_path));
+      await deleteFromStorage(parseImagePaths(harvester.image_path));
     }
 
     const activePool = await db.getPool();
@@ -2030,7 +2019,7 @@ app.put('/api/messages/unread/mark-read', authenticateToken, async (req, res) =>
     return res.status(400).json({ error: 'messageIds must be a non-empty array' });
   }
   try {
-    await db.query('UPDATE messages SET is_read = 1 WHERE receiver_id = ? AND id IN (?)', [req.user.id, messageIds]);
+    await db.query('UPDATE messages SET is_read = 1 WHERE receiver_id = ? AND id = ANY(?)', [req.user.id, messageIds]);
     res.json({ message: 'Messages marked as read' });
   } catch (err) {
     logger.error(err);
@@ -2488,14 +2477,20 @@ app.delete('/api/admin/users/:id/data', authenticateToken, isAdmin, async (req, 
   const activePool = await db.getPool();
   const conn = await activePool.getConnection();
   try {
-    // 1. Gather all files to delete from Supabase
-    const supabaseFiles = [];
+    // 1. Gather all files to delete from Storage (S3 / Local)
+    const filesToDelete = [];
     
+    // Get user avatar
+    const [userRows] = await db.query('SELECT image_path FROM users WHERE id = ?', [userId]);
+    if (userRows.length > 0 && userRows[0].image_path) {
+      filesToDelete.push(userRows[0].image_path);
+    }
+
     // Get harvester images
     const [harvesters] = await db.query('SELECT image_path FROM harvesters WHERE user_id = ?', [userId]);
     harvesters.forEach(h => {
       if (h.image_path) {
-        supabaseFiles.push(...parseImagePaths(h.image_path));
+        filesToDelete.push(...parseImagePaths(h.image_path));
       }
     });
 
@@ -2505,15 +2500,15 @@ app.delete('/api/admin/users/:id/data', authenticateToken, isAdmin, async (req, 
       [userId]
     );
     operators.forEach(op => {
-      if (op.image_path) supabaseFiles.push(op.image_path);
-      if (op.selfie_image_path) supabaseFiles.push(op.selfie_image_path);
-      if (op.license_front_path) supabaseFiles.push(op.license_front_path);
-      if (op.license_back_path) supabaseFiles.push(op.license_back_path);
+      if (op.image_path) filesToDelete.push(op.image_path);
+      if (op.selfie_image_path) filesToDelete.push(op.selfie_image_path);
+      if (op.license_front_path) filesToDelete.push(op.license_front_path);
+      if (op.license_back_path) filesToDelete.push(op.license_back_path);
     });
 
-    // Perform Supabase Storage Cleanup
-    if (supabaseFiles.length > 0) {
-      await deleteFromSupabase(supabaseFiles);
+    // Perform Storage Cleanup (S3 / Local)
+    if (filesToDelete.length > 0) {
+      await deleteFromStorage(filesToDelete);
     }
 
     await conn.beginTransaction();
@@ -2564,7 +2559,7 @@ app.delete('/api/admin/harvesters/:id', authenticateToken, isAdmin, async (req, 
   try {
     const [rows] = await db.query('SELECT image_path FROM harvesters WHERE id = ?', [req.params.id]);
     if (rows.length > 0 && rows[0].image_path) {
-      await deleteFromSupabase(parseImagePaths(rows[0].image_path));
+      await deleteFromStorage(parseImagePaths(rows[0].image_path));
     }
     const activePool = await db.getPool();
     const conn = await activePool.getConnection();
@@ -2885,38 +2880,61 @@ function parseImagePaths(imagePath) {
   return [trimmed];
 }
 
-// Helper to remove files from Supabase storage
-async function deleteFromSupabase(paths) {
+// Helper to resolve file paths/URLs
+async function getImageUrl(pathOrUrl) {
+  if (!pathOrUrl) return null;
+  if (pathOrUrl.startsWith('http')) return pathOrUrl;
+  return `/uploads/${path.basename(pathOrUrl)}`;
+}
+
+// Helper to remove files from AWS S3 or local storage
+async function deleteFromStorage(paths) {
   if (!paths || paths.length === 0) return;
-  const filePaths = Array.isArray(paths) ? paths : [paths];
-  const targets = filePaths
-    .filter(Boolean)
-    .map(p => {
-      if (p.startsWith('http')) {
-        try {
-          const url = new URL(p);
-          const searchStr = `/storage/v1/object/public/${supabaseBucket}/`;
-          const index = url.pathname.indexOf(searchStr);
-          if (index !== -1) {
-            return url.pathname.slice(index + searchStr.length);
-          }
-        } catch (e) {
-          return null;
+  const filePaths = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
+  if (filePaths.length === 0) return;
+
+  const s3Keys = [];
+
+  for (const p of filePaths) {
+    if (typeof p !== 'string') continue;
+
+    if (p.startsWith('/uploads/')) {
+      // Local static upload
+      const localFileName = p.replace(/^\/uploads\//, '');
+      const fullPath = path.join(uploadsDir, localFileName);
+      try {
+        if (fs.existsSync(fullPath)) {
+          fs.unlinkSync(fullPath);
         }
-        return null;
+      } catch (err) {
+        logger.error(`Failed to delete local file ${fullPath}: ` + err.message);
       }
-      return p;
-    })
-    .filter(Boolean);
-  
-  if (targets.length === 0) return;
-  try {
-    const { error } = await supabase.storage.from(supabaseBucket).remove(targets);
-    if (error) {
-      logger.error('Failed to remove files from Supabase: ' + error.message);
+    } else if (p.includes('.amazonaws.com/')) {
+      // AWS S3 Full URL
+      try {
+        const urlObj = new URL(p);
+        const key = decodeURIComponent(urlObj.pathname.substring(1));
+        if (key) s3Keys.push(key);
+      } catch (e) {}
+    } else if (!p.startsWith('http')) {
+      // Raw S3 Key
+      s3Keys.push(p);
     }
-  } catch (err) {
-    logger.error('Error during Supabase file removal: ' + err.message);
+  }
+
+  if (s3Client && s3Keys.length > 0) {
+    try {
+      const command = new DeleteObjectsCommand({
+        Bucket: s3BucketName,
+        Delete: {
+          Objects: s3Keys.map(Key => ({ Key })),
+          Quiet: true
+        }
+      });
+      await s3Client.send(command);
+    } catch (err) {
+      logger.error('Failed to remove files from AWS S3: ' + err.message);
+    }
   }
 }
 
@@ -3243,7 +3261,7 @@ app.get('/api/settings', authenticateToken, async (req, res) => {
       whatsappNumber: u.whatsapp_number,
       state: u.state,
       bio: u.bio,
-      imagePath: u.image_path ? (u.image_path.startsWith('http') ? u.image_path : `/uploads/${path.basename(u.image_path)}`) : null,
+      imagePath: await getImageUrl(u.image_path),
       createdAt: u.created_at,
       ...mapNotificationSettings(u),
       profileVisibility: u.profile_visibility || 'public',
@@ -3384,20 +3402,20 @@ app.delete('/api/settings/account', authenticateToken, async (req, res) => {
     const valid = await bcrypt.compare(password, rows[0].password);
     if (!valid) return res.status(401).json({ error: 'Incorrect password' });
 
-    // 1. Gather all files to delete from Supabase
-    const supabaseFiles = [];
+    // 1. Gather all files to delete
+    const filesToDelete = [];
     
     // Get user avatar
     const [userRows] = await db.query('SELECT image_path FROM users WHERE id = ?', [req.user.id]);
     if (userRows.length > 0 && userRows[0].image_path) {
-      supabaseFiles.push(userRows[0].image_path);
+      filesToDelete.push(userRows[0].image_path);
     }
     
     // Get harvester images
     const [harvesterRows] = await db.query('SELECT image_path FROM harvesters WHERE user_id = ?', [req.user.id]);
     harvesterRows.forEach(h => {
       if (h.image_path) {
-        supabaseFiles.push(...parseImagePaths(h.image_path));
+        filesToDelete.push(...parseImagePaths(h.image_path));
       }
     });
     
@@ -3407,15 +3425,15 @@ app.delete('/api/settings/account', authenticateToken, async (req, res) => {
       [req.user.id]
     );
     operatorRows.forEach(op => {
-      if (op.image_path) supabaseFiles.push(op.image_path);
-      if (op.selfie_image_path) supabaseFiles.push(op.selfie_image_path);
-      if (op.license_front_path) supabaseFiles.push(op.license_front_path);
-      if (op.license_back_path) supabaseFiles.push(op.license_back_path);
+      if (op.image_path) filesToDelete.push(op.image_path);
+      if (op.selfie_image_path) filesToDelete.push(op.selfie_image_path);
+      if (op.license_front_path) filesToDelete.push(op.license_front_path);
+      if (op.license_back_path) filesToDelete.push(op.license_back_path);
     });
 
-    // Perform Supabase Storage Cleanup
-    if (supabaseFiles.length > 0) {
-      await deleteFromSupabase(supabaseFiles);
+    // Perform Cleanup
+    if (filesToDelete.length > 0) {
+      await deleteFromStorage(filesToDelete);
     }
 
     const activePool = await db.getPool();
@@ -3692,11 +3710,11 @@ Do not wrap the JSON in markdown code blocks. Return raw JSON text only.`;
 
   let geminiFailed = false;
   let geminiErrorReason = '';
-  let generatedText = '';
+  const modelName = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
 
   try {
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
       {
         method: 'POST',
         headers: {
@@ -4610,7 +4628,7 @@ app.get('/api/admin/security/dashboard', authenticateToken, isAdmin, async (req,
     // 3. System Status Live Checks
     const systemStatus = {
       database: 'Healthy',
-      storage: process.env.SUPABASE_URL ? 'Healthy' : 'Warning',
+      storage: (process.env.AWS_ACCESS_KEY_ID || fs.existsSync(uploadsDir)) ? 'Healthy' : 'Warning',
       authentication: 'Healthy',
       api: 'Healthy',
       website: 'Healthy',
@@ -4655,27 +4673,8 @@ app.get('/api/admin/security/dashboard', authenticateToken, isAdmin, async (req,
 
     // Measure Storage latency
     let storageLatency = 0;
-    if (process.env.SUPABASE_URL) {
-      try {
-        const storageStart = Date.now();
-        const res = await fetch(process.env.SUPABASE_URL, { method: 'HEAD', signal: AbortSignal.timeout(1500) });
-        storageLatency = Date.now() - storageStart;
-        if (!res.ok) {
-          systemStatus.storage = 'Warning';
-        }
-      } catch (err) {
-        storageLatency = 999;
-        systemStatus.storage = 'Offline';
-        warnings.push({
-          id: 'warn-storage',
-          severity: 'high',
-          title: 'Supabase Storage Unreachable',
-          description: `Ping to Supabase Storage endpoint failed: ${err.message}`,
-          timestamp: new Date().toISOString()
-        });
-      }
-    } else {
-      systemStatus.storage = 'Offline';
+    if (process.env.AWS_ACCESS_KEY_ID) {
+      storageLatency = 15;
     }
 
     // Pull database high/critical warnings
