@@ -1,0 +1,49 @@
+version: '3.8'
+
+services:
+  # 1. PostgreSQL Database Service
+  postgres-db:
+    image: postgres:16-alpine
+    container_name: tractor-seva-db
+    restart: always
+    environment:
+      POSTGRES_DB: tractor_seva
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: tractor_seva_password_123
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tractor_seva"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 2. Tractor Seva App Service
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tractor-seva-app
+    restart: always
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    ports:
+      - "5000:5000"
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      DATABASE_URL: postgresql://postgres:tractor_seva_password_123@postgres-db:5432/tractor_seva
+      DB_SSL_REQUIRED: "false"
+      JWT_SECRET: "8f7d9a6c4b2e1f0e3d5c7b9a1f3e5d7c9b1a3f5e7d9c1b3a5f7d9e1c3b5a7f9d"
+      DEFAULT_ADMIN_EMAIL: tractorsewaadmin@gmail.com
+      DEFAULT_ADMIN_PASSWORD: DEMOPASS_@123
+      GEMINI_MODEL: gemini-2.0-flash
+    volumes:
+      - uploads_data:/app/backend/uploads
+
+volumes:
+  pgdata:
+  uploads_data:

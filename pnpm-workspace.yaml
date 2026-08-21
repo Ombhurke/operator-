@@ -8,4 +8,3 @@ overrides:
 allowBuilds:
   '@tailwindcss/oxide': true
   esbuild: true
-  inotify: set this to true or false
