@@ -157,9 +157,6 @@ The server features an automated database initializer (`backend/db.js`). When yo
 1. Create the database (`tractorsewa`) if it does not exist.
 2. Initialize all necessary table schemas (`users`, `operators`, `harvesters`, `requests`, `enquiries`, `messages`, `blogs`, `blog_likes`, `blog_comments`, `ratings`, `login_logs`).
 3. Migrate newer column updates (like `views`, `whatsapp`, `bio`, `image_path`, security fields) seamlessly.
-4. Seed default blog posts and set up a hardcoded Administrator account:
-   * **Admin Email**: `admin@gmail.com`
-   * **Admin Password**: `123123pass`
 
 ---
 

@@ -991,257 +991,240 @@ export function Landing() {
 
 
         {/* ---- HERO & STATS WRAPPER ---- */}
-
-        <div className="flex flex-col min-h-[calc(100vh-64px)]">
+        <div className="flex flex-col min-h-[calc(100vh-64px)] bg-gradient-to-br from-white via-[#F8FAFC] to-[#EFF6FF]/40 relative overflow-hidden">
 
           {/* ---- HERO ---- */}
+          <section className="relative flex-1 overflow-hidden pt-1 pb-4 lg:pt-2 lg:pb-6 flex items-center">
+            
+            {/* Subtle Modern Mesh and Pattern Accents */}
+            <div className="absolute inset-0 pointer-events-none opacity-40 bg-[radial-gradient(#CBD5E1_1px,transparent_1px)] [background-size:24px_24px]" />
+            <div className="absolute -top-40 -right-40 w-96 h-96 bg-blue-100/50 rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute top-1/2 -left-40 w-80 h-80 bg-indigo-50/50 rounded-full blur-3xl pointer-events-none" />
 
-          <section className="relative flex-1 overflow-hidden pt-4 pb-12 md:pt-6 md:pb-16 flex items-center">
+            <div className="relative z-10 w-full max-w-[1650px] mx-auto px-4 sm:px-6 lg:px-9">
+              <div className="grid lg:grid-cols-12 gap-8 lg:gap-10 items-center">
 
-            {/* Background Image with elegant overlay */}
-
-            <div
-
-              className="absolute inset-0 z-0 bg-[url('/landing-bg.jpg')] bg-cover bg-center bg-no-repeat"
-
-            />
-
-            {/* Soft responsive gradient overlay to blend and keep text legible */}
-
-            <div
-
-              className="absolute inset-0 z-0 bg-gradient-to-b md:bg-gradient-to-r from-white/88 via-white/70 to-white/55 md:to-transparent"
-
-            />
-
-
-
-            {!isMobilePWA && webglSupported && (
-              <div ref={hero3DRef} className="absolute inset-y-0 right-0 md:translate-x-12 w-full md:w-1/2 z-0 opacity-80">
-                {isHero3DInView ? <Tractor3DCanvas /> : <div className="w-full h-full bg-transparent" />}
-              </div>
-            )}
-
-
-
-            <WheatWatermark className="right-10 top-10 z-0" />
-
-            <WheatWatermark className="left-5 bottom-10 z-0" />
-
-
-
-            <div className="relative z-10 w-full mx-auto px-4 sm:px-6 grid md:grid-cols-5 gap-12 items-center pointer-events-none -mt-10">
-
-              {/* Left */}
-
-              <motion.div
-
-                className="md:col-span-3 pointer-events-auto"
-
-                initial={{ opacity: 0, y: 30 }}
-
-                animate={{ opacity: 1, y: 0 }}
-
-                transition={{ duration: 0.7 }}
-
-              >
-
-                <span className="inline-flex items-center gap-2 px-4 py-1.5 bg-blue-100/40 text-[#172263] border border-blue-200/40 rounded-full text-xs font-semibold tracking-wide mb-6">
-                  {t("landing.agriNetworkBadge", { ns: "pages", defaultValue: "India's Multi-Brand Harvesting Hub for Farm Machinery" })}
-                </span>
-
-                <h1
-                  className="text-5xl md:text-[56px] leading-[1.1] text-slate-900 font-extrabold tracking-tight mb-4"
-                  style={{ fontFamily: "'Sora', sans-serif" }}
+                {/* Left Column: Heading, Subtitle, and 100% Functional Buttons */}
+                <motion.div
+                  className="lg:col-span-6 text-left space-y-4 lg:space-y-5"
+                  initial={{ opacity: 0, y: 25 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.6 }}
                 >
-                  {t("landing.title", { ns: "pages" })}
-                </h1>
-
-                <p className="text-[#57585A] text-lg font-normal mb-8 max-w-xl">
-                  {t("landing.subtitle", { ns: "pages" })}
-                </p>
-
-                {/* Buttons Container */}
-                <div className="flex flex-col gap-3 mb-8">
-
-                  {/* Row 1: Dashboard + Harvester */}
-                  <div className="flex flex-wrap items-center gap-4">
-                    <Link
-                      to="/dashboard"
-                      className="flex items-center gap-2 px-6 py-3.5 bg-[#172263] text-white rounded-2xl hover:bg-[#11194A] hover:shadow-lg transition-all duration-200 cursor-pointer text-sm font-semibold"
-                    >
-                      {t("landing.goToDashboard", { ns: "pages", defaultValue: "Go to Dashboard" })} <ArrowRight size={16} />
-                    </Link>
-                    {localStorage.getItem("tractorsewa_token") ? (
-                      <Link
-                        to="/harvesters"
-                        className="flex items-center gap-2 px-6 py-3.5 border border-[#172263] text-[#172263] bg-white hover:bg-slate-50 transition-all rounded-2xl text-sm font-semibold"
-                      >
-                        <Tractor size={16} className="text-[#172263]" /> {t("landing.imHarvester", { ns: "pages", defaultValue: "I'm a Harvester" })}
-                      </Link>
-                    ) : (
-                      <Link
-                        to="/harvesters"
-                        onClick={() => { localStorage.setItem("tractorsewa_preview_mode", "true"); }}
-                        className="flex items-center gap-2 px-6 py-3.5 border border-[#172263] text-[#172263] bg-white hover:bg-slate-50 transition-all rounded-2xl text-sm font-semibold"
-                      >
-                        <Tractor size={16} className="text-[#172263]" /> {t("landing.imHarvester", { ns: "pages", defaultValue: "I'm a Harvester" })}
-                      </Link>
-                    )}
+                  {/* Badge */}
+                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 bg-blue-50/80 text-[#17327E] border border-blue-200/60 rounded-full text-xs font-semibold tracking-wide shadow-2xs">
+                    <CheckCircle size={14} className="text-[#17327E]" />
+                    <span>{t("landing.agriNetworkBadge", { ns: "pages", defaultValue: "Reliable Agricultural Partners" })}</span>
                   </div>
 
-                  {/* Row 2: Operator + Submit Enquiry */}
-                  <div className="flex flex-wrap items-center gap-4">
-                    {localStorage.getItem("tractorsewa_token") ? (
-                      <Link
-                        to="/operators"
-                        className="flex items-center gap-2 px-6 py-3.5 border border-[#172263] text-[#172263] bg-white hover:bg-slate-50 transition-all rounded-2xl text-sm font-semibold"
-                      >
-                        <User size={16} className="text-[#172263]" /> {t("landing.imOperator", { ns: "pages", defaultValue: "I'm an Operator" })}
-                      </Link>
-                    ) : (
-                      <Link
-                        to="/operators"
-                        onClick={() => { localStorage.setItem("tractorsewa_preview_mode", "true"); }}
-                        className="flex items-center gap-2 px-6 py-3.5 border border-[#172263] text-[#172263] bg-white hover:bg-slate-50 transition-all rounded-2xl text-sm font-semibold"
-                      >
-                        <User size={16} className="text-[#172263]" /> {t("landing.imOperator", { ns: "pages", defaultValue: "I'm an Operator" })}
-                      </Link>
-                    )}
-                    <Link
-                      to="/enquiry"
-                      className="flex items-center gap-2 px-6 py-3.5 bg-[#172263] text-white rounded-2xl hover:bg-[#11194A] hover:shadow-lg transition-all duration-200 cursor-pointer text-sm font-semibold"
-                    >
-                      {t("landing.submitEnquiry", { ns: "pages", defaultValue: "Submit Enquiry" })} <ArrowRight size={16} />
-                    </Link>
-                  </div>
-                </div>
+                  {/* Main Title */}
+                  <h1
+                    className="text-4xl sm:text-5xl lg:text-[54px] xl:text-[58px] leading-[1.12] text-[#0C2054] font-extrabold tracking-tight"
+                    style={{ fontFamily: "'Sora', sans-serif" }}
+                  >
+                    Modern Solutions<br />
+                    for Modern<br />
+                    Farmers
+                  </h1>
 
-                {/* Row 3 - Checkmarks list below enquiry button */}
-                <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-[#57585A] mt-8">
-                  {[
-                    t("landing.freeToJoin", { ns: "pages", defaultValue: "Free to Join" }),
-                    t("landing.verifiedProfiles", { ns: "pages", defaultValue: "Verified Profiles" }),
-                    t("landing.cities", { ns: "pages", defaultValue: "50+ Cities" })
-                  ].map((badge) => (
-                    <span key={badge} className="flex items-center gap-2">
-                      <span className="flex items-center justify-center w-5 h-5 rounded-full border border-green-200 bg-green-50 text-green-600">
-                        <svg className="w-3 h-3 stroke-[3.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                        </svg>
+                  {/* Subtitle */}
+                  <p className="text-[#4B5563] text-base sm:text-lg font-normal leading-relaxed max-w-xl">
+                    {t("landing.subtitle", { ns: "pages", defaultValue: "Empowering the agriculture industry with tech-driven harvester solutions. Book verified machinery, track real-time operations, and scale your harvest with precision." })}
+                  </p>
+
+                  {/* 100% Working Action Buttons */}
+                  <div className="flex flex-col gap-3.5 pt-1">
+                    {/* Row 1: Primary (Book a Harvester / Dashboard) + Secondary (View Marketplace / Harvesters) */}
+                    <div className="flex flex-wrap items-center gap-4">
+                      <Link
+                        to="/dashboard"
+                        className="flex items-center justify-center gap-2 px-8 py-3.5 bg-[#17327E] hover:bg-[#0F235A] text-white rounded-full font-semibold text-sm shadow-md shadow-blue-950/15 hover:shadow-lg hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer min-w-[170px]"
+                      >
+                        {t("landing.bookHarvester", { ns: "pages", defaultValue: "Book a Harvester" })} <ArrowRight size={15} />
+                      </Link>
+
+                      <Link
+                        to="/harvesters"
+                        onClick={() => { if (!localStorage.getItem("tractorsewa_token")) localStorage.setItem("tractorsewa_preview_mode", "true"); }}
+                        className="flex items-center justify-center gap-2 px-8 py-3.5 border-2 border-[#17327E] text-[#17327E] bg-white hover:bg-slate-50 font-semibold rounded-full shadow-2xs hover:shadow transition-all text-sm min-w-[170px]"
+                      >
+                        <Tractor size={16} /> {t("landing.viewMarketplace", { ns: "pages", defaultValue: "View Marketplace" })}
+                      </Link>
+                    </div>
+
+                    {/* Row 2: I'm an Operator + Submit Enquiry */}
+                    <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                      <Link
+                        to="/operators"
+                        onClick={() => { if (!localStorage.getItem("tractorsewa_token")) localStorage.setItem("tractorsewa_preview_mode", "true"); }}
+                        className="flex items-center justify-center gap-2 px-6 sm:px-7 py-3 border border-[#CBD5E1] text-[#334155] hover:border-[#17327E] hover:text-[#17327E] hover:bg-white bg-white/80 font-medium rounded-full transition-all text-sm shadow-2xs"
+                      >
+                        <User size={15} /> {t("landing.imOperator", { ns: "pages", defaultValue: "I'm an Operator" })}
+                      </Link>
+
+                      <Link
+                        to="/enquiry"
+                        className="flex items-center justify-center gap-2 px-6 sm:px-7 py-3 border border-[#CBD5E1] text-[#334155] hover:border-[#17327E] hover:text-[#17327E] hover:bg-white bg-white/80 font-medium rounded-full transition-all text-sm shadow-2xs"
+                      >
+                        <MessageSquare size={15} /> {t("landing.submitEnquiry", { ns: "pages", defaultValue: "Submit Enquiry" })} <ArrowRight size={14} />
+                      </Link>
+                    </div>
+                  </div>
+
+                  {/* Trust Badges Checkmarks */}
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 text-sm text-[#57585A] pt-1">
+                    {[
+                      t("landing.freeToJoin", { ns: "pages", defaultValue: "Free to Join" }),
+                      t("landing.verifiedProfiles", { ns: "pages", defaultValue: "Verified Profiles" }),
+                      t("landing.cities", { ns: "pages", defaultValue: "50+ Cities" })
+                    ].map((badge) => (
+                      <span key={badge} className="flex items-center gap-2">
+                        <span className="flex items-center justify-center w-5 h-5 rounded-full border border-green-200 bg-green-50 text-green-600 shrink-0">
+                          <svg className="w-3 h-3 stroke-[3.5]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                          </svg>
+                        </span>
+                        <span className="font-medium text-[#475569]">{badge}</span>
                       </span>
-                      <span className="font-medium text-[#57585A]">{badge}</span>
-                    </span>
-                  ))}
-                </div>
-
-              </motion.div>
-
-              {/* Right Floating Stats (Over the 3D Tractor) */}
-              <div className="md:col-span-2 relative h-[400px] w-full pointer-events-none hidden md:block">
-                {/* Top Right Badge */}
-                <motion.div
-                  initial={{ opacity: 0, y: 20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.5, duration: 0.8 }}
-                  className="absolute top-10 right-0 bg-white/90 backdrop-blur-md shadow-[0_8px_30px_rgb(0,0,0,0.06)] rounded-2xl px-5 py-3 border border-slate-100/80 flex items-center gap-3"
-                >
-                  <div className="bg-green-50 p-2.5 rounded-full flex items-center justify-center">
-                    <CheckCircle size={18} className="text-green-600" />
-                  </div>
-                  <div>
-                    <p className="text-[#1A1A1A] font-bold text-sm">{t("landing.activeOperators", { ns: "pages", defaultValue: "500+ Operators" })}</p>
-                    <p className="text-[#57585A] text-xs">{t("landing.onlineNow", { ns: "pages", defaultValue: "Online Now" })}</p>
+                    ))}
                   </div>
                 </motion.div>
 
-                {/* Bottom Left Badge */}
+                {/* Right Column: Compact Modern Card Frame with 3D Rotating Model & Interactive Floating Badges */}
                 <motion.div
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.7, duration: 0.8 }}
-                  className="absolute bottom-20 -left-32 bg-white/90 backdrop-blur-md shadow-[0_8px_30px_rgb(0,0,0,0.06)] rounded-2xl px-5 py-3 border border-slate-100/80 flex items-center gap-3"
+                  className="lg:col-span-6 relative flex items-center justify-center py-1 lg:py-2"
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.7, delay: 0.2 }}
                 >
-                  <div className="bg-blue-50 p-2.5 rounded-full flex items-center justify-center">
-                    <Star size={18} className="text-blue-500 fill-blue-500/10" />
-                  </div>
-                  <div>
-                    <p className="text-[#1A1A1A] font-bold text-sm">{t("landing.topRated", { ns: "pages", defaultValue: "Top Rated" })}</p>
-                    <p className="text-[#57585A] text-xs">{t("landing.verifiedProfiles", { ns: "pages", defaultValue: "Verified Profiles" })}</p>
+                  <div className="relative w-full max-w-md lg:max-w-lg">
+                    {/* White Card Container - Compact and elegant */}
+                    <div className="bg-white rounded-3xl p-4 sm:p-5 shadow-[0_20px_50px_-15px_rgba(15,35,90,0.1)] border border-slate-100 relative min-h-[350px] sm:min-h-[380px] lg:min-h-[410px] flex items-center justify-center overflow-visible">
+                      
+                      {/* Top Connected Badge: Rice • Wheat • Soybean */}
+                      <motion.div
+                        initial={{ opacity: 0, y: -10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: 0.4, duration: 0.6 }}
+                        className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-20"
+                      >
+                        <div className="px-4 py-1 bg-white border border-slate-200/90 rounded-full shadow-xs text-xs font-semibold text-[#17327E] flex items-center gap-1.5 whitespace-nowrap">
+                          <span>Rice</span>
+                          <span className="text-slate-300">•</span>
+                          <span>Wheat</span>
+                          <span className="text-slate-300">•</span>
+                          <span>Soybean</span>
+                        </div>
+                      </motion.div>
+
+                      {/* Top-Right Badge: Verified Operator */}
+                      <motion.div
+                        initial={{ opacity: 0, x: 15 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: 0.6, duration: 0.6 }}
+                        className="absolute -top-2.5 right-1 sm:right-3 z-20 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-2xl shadow-md border border-slate-100 flex items-center gap-2"
+                      >
+                        <div className="w-6 h-6 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 shrink-0">
+                          <CheckCircle size={13} />
+                        </div>
+                        <div className="text-left">
+                          <div className="text-xs font-bold text-slate-800">Verified Operator</div>
+                          <div className="text-[9px] text-slate-500 font-medium">John Doe, 12y exp.</div>
+                        </div>
+                      </motion.div>
+
+                      {/* Left Badge: Nearby Machine */}
+                      <motion.div
+                        initial={{ opacity: 0, x: -15 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: 0.7, duration: 0.6 }}
+                        className="absolute top-1/3 -left-2 sm:-left-4 z-20 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-2xl shadow-md border border-slate-100 flex items-center gap-2"
+                      >
+                        <div className="w-6 h-6 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center text-[#17327E] shrink-0">
+                          <MapPin size={13} />
+                        </div>
+                        <div className="text-left">
+                          <div className="text-xs font-bold text-slate-800">Nearby Machine</div>
+                          <div className="text-[9px] text-slate-500 font-medium">2.4 km away • 15 mins</div>
+                        </div>
+                      </motion.div>
+
+                      {/* 3D Rotating Model Container */}
+                      {!isMobilePWA && webglSupported ? (
+                        <div ref={hero3DRef} className="w-full h-[280px] sm:h-[320px] lg:h-[350px] relative z-10">
+                          {isHero3DInView ? <Tractor3DCanvas /> : <div className="w-full h-full bg-transparent" />}
+                        </div>
+                      ) : (
+                        <div className="w-full h-[280px] sm:h-[320px] lg:h-[350px] flex items-center justify-center">
+                          <Tractor size={120} className="text-[#17327E]/30" />
+                        </div>
+                      )}
+
+                      {/* Bottom Center: Available Today */}
+                      <motion.div
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: 0.8, duration: 0.6 }}
+                        className="absolute -bottom-3.5 left-1/2 -translate-x-1/2 z-20"
+                      >
+                        <div className="px-4 py-1 bg-white border border-slate-200/90 rounded-full shadow-xs text-xs font-semibold text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                          <span>Available Today</span>
+                        </div>
+                      </motion.div>
+
+                      {/* Bottom Right: GPS Enabled Tracking */}
+                      <motion.div
+                        initial={{ opacity: 0, x: 15 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: 0.9, duration: 0.6 }}
+                        className="absolute -bottom-3.5 right-1 sm:right-3 z-20 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-2xl shadow-md border border-slate-100 flex items-center gap-2"
+                      >
+                        <div className="w-6 h-6 rounded-full bg-indigo-50 border border-indigo-200 flex items-center justify-center text-indigo-600 shrink-0">
+                          <Globe size={13} />
+                        </div>
+                        <div className="text-left">
+                          <div className="text-xs font-bold text-slate-800">GPS Enabled Tracking</div>
+                          <div className="flex items-center gap-1 text-[9px] text-amber-500 font-bold">
+                            <Star size={10} className="fill-amber-400 text-amber-400" />
+                            <span>4.9</span>
+                            <span className="text-slate-400 font-normal">(128 reviews)</span>
+                          </div>
+                        </div>
+                      </motion.div>
+
+                    </div>
                   </div>
                 </motion.div>
 
-                {/* Bottom Right Badge */}
-                <motion.div
-                  initial={{ opacity: 0, y: -20 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: 0.9, duration: 0.8 }}
-                  className="absolute bottom-5 right-10 bg-white/90 backdrop-blur-md shadow-[0_8px_30px_rgb(0,0,0,0.06)] rounded-2xl px-5 py-3 border border-slate-100/80 flex items-center gap-3"
-                >
-                  <div className="bg-orange-50 p-2.5 rounded-full flex items-center justify-center">
-                    <Wheat size={18} className="text-orange-600" />
-                  </div>
-                  <div>
-                    <p className="text-[#1A1A1A] font-bold text-sm">{t("landing.multipleCrops", { ns: "pages", defaultValue: "Multiple Crops" })}</p>
-                    <p className="text-[#57585A] text-xs">{t("landing.wheatRice", { ns: "pages", defaultValue: "Wheat, Rice & more" })}</p>
-                  </div>
-                </motion.div>
               </div>
-
             </div>
-
           </section>
-
-
 
           {/* ---- STATS BAR ---- */}
-
-          <section className="bg-[#172263] py-3 shrink-0">
-
-            <div className="w-full mx-auto px-4 sm:px-6 grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
-
+          <section className="bg-[#172263] py-4 shrink-0 shadow-inner">
+            <div className="w-full max-w-[1650px] mx-auto px-4 sm:px-6 lg:px-10 grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
               {[
-
                 { num: 500, label: t("landing.stats.operatorsRegistered", { ns: "pages", defaultValue: "Operators Registered" }) },
-
                 { num: 200, label: t("landing.stats.harvestersListed", { ns: "pages", defaultValue: "Harvesters Listed" }) },
-
                 { num: 50, label: t("landing.stats.citiesCovered", { ns: "pages", defaultValue: "Cities Covered" }) },
-
                 { num: 1000, label: t("landing.stats.connectionsMade", { ns: "pages", defaultValue: "Connections Made" }) },
-
               ].map((s) => (
-
                 <motion.div
-
                   key={s.label}
-
-                  initial={{ opacity: 0, y: 20 }}
-
+                  initial={{ opacity: 0, y: 15 }}
                   whileInView={{ opacity: 1, y: 0 }}
-
                   viewport={{ once: false, amount: 0.5 }}
-
                   transition={{ duration: 0.5 }}
-
                 >
-
-                  <div className="text-white text-4xl mb-1 flex items-center justify-center gap-0" style={{ fontFamily: "'Sora', sans-serif", fontWeight: 700 }}>
-
+                  <div className="text-white text-3xl sm:text-4xl mb-0.5 flex items-center justify-center gap-0 font-sora" style={{ fontFamily: "'Sora', sans-serif", fontWeight: 700 }}>
                     <CountUp from={0} to={s.num} duration={2} />+
-
                   </div>
-
-                  <p className="text-blue-100 text-sm uppercase tracking-widest">{s.label}</p>
-
+                  <p className="text-blue-100 text-xs sm:text-sm uppercase tracking-wider font-medium">{s.label}</p>
                 </motion.div>
-
               ))}
-
             </div>
-
           </section>
-
         </div>
 
 

@@ -12,7 +12,7 @@ let ktx2LoaderInstance: KTX2Loader | null = null;
  * using MeshoptDecoder and KTX2Loader, and scales it to match the original
  * tractor model's visual footprint.
  */
-const HARVESTER_SCALE = 0.26;
+const HARVESTER_SCALE = 0.28;
 
 export function TractorModel() {
   const { gl } = useThree();
