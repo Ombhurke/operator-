@@ -660,7 +660,7 @@ app.post('/api/auth/register', authLimiter, validateRegister, async (req, res) =
     const token = jwt.sign({ id: userId, email: normalizedEmail }, JWT_SECRET, { expiresIn: '7d' });
     try {
       const today = new Date().toISOString().slice(0, 10);
-      await db.query('INSERT INTO login_logs (user_id, login_date) VALUES (?, ?) ON CONFLICT DO NOTHING', [userId, today]);
+      await db.query('INSERT IGNORE INTO login_logs (user_id, login_date) VALUES (?, ?)', [userId, today]);
     } catch (err) {
       logger.error('Failed to log signup activity:', err);
     }
@@ -713,7 +713,7 @@ app.post('/api/auth/login', authLimiter, validateLogin, async (req, res) => {
     const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
     try {
       const today = new Date().toISOString().slice(0, 10);
-      await db.query('INSERT INTO login_logs (user_id, login_date) VALUES (?, ?) ON CONFLICT DO NOTHING', [user.id, today]);
+      await db.query('INSERT IGNORE INTO login_logs (user_id, login_date) VALUES (?, ?)', [user.id, today]);
     } catch (err) {
       logger.error('Failed to log login activity:', err);
     }
@@ -816,7 +816,7 @@ app.post('/api/auth/google', authLimiter, async (req, res) => {
     // 4. Log active session
     try {
       const today = new Date().toISOString().slice(0, 10);
-      await db.query('INSERT INTO login_logs (user_id, login_date) VALUES (?, ?) ON CONFLICT DO NOTHING', [userId, today]);
+      await db.query('INSERT IGNORE INTO login_logs (user_id, login_date) VALUES (?, ?)', [userId, today]);
     } catch (err) {
       logger.error('Failed to log Google login activity:', err);
     }
@@ -985,7 +985,7 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
 
     try {
       const today = new Date().toISOString().slice(0, 10);
-      await db.query('INSERT INTO login_logs (user_id, login_date) VALUES (?, ?) ON CONFLICT DO NOTHING', [req.user.id, today]);
+      await db.query('INSERT IGNORE INTO login_logs (user_id, login_date) VALUES (?, ?)', [req.user.id, today]);
     } catch (err) {
       logger.error('Failed to log active session:', err);
     }
@@ -1165,7 +1165,7 @@ app.get('/api/operators', async (req, res) => {
   }
 
   if (sortBy === 'ratingHighest') {
-    queryStr += ' ORDER BY "avgRating" DESC, "ratingCount" DESC, o.created_at DESC';
+    queryStr += ' ORDER BY avgRating DESC, ratingCount DESC, o.created_at DESC';
   } else {
     queryStr += ' ORDER BY o.created_at DESC';
   }
@@ -1271,18 +1271,18 @@ app.post('/api/operators', authenticateToken, async (req, res) => {
     await db.query(
       `INSERT INTO operators (id, user_id, name, experience, location, state, machine_expertise, availability, description, description_translations, phone, whatsapp, image_path, verification_status, is_profile_completed)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Unverified', 1)
-       ON CONFLICT (user_id) DO UPDATE SET 
-         name = EXCLUDED.name,
-         experience = EXCLUDED.experience,
-         location = EXCLUDED.location,
-         state = EXCLUDED.state,
-         machine_expertise = EXCLUDED.machine_expertise,
-         availability = EXCLUDED.availability,
-         description = EXCLUDED.description,
-         description_translations = EXCLUDED.description_translations,
-         phone = EXCLUDED.phone,
-         whatsapp = EXCLUDED.whatsapp,
-         image_path = EXCLUDED.image_path,
+       ON DUPLICATE KEY UPDATE
+         name = VALUES(name),
+         experience = VALUES(experience),
+         location = VALUES(location),
+         state = VALUES(state),
+         machine_expertise = VALUES(machine_expertise),
+         availability = VALUES(availability),
+         description = VALUES(description),
+         description_translations = VALUES(description_translations),
+         phone = VALUES(phone),
+         whatsapp = VALUES(whatsapp),
+         image_path = VALUES(image_path),
          is_profile_completed = 1`,
       [require('crypto').randomUUID(), req.user.id, cleanName, experience, cleanLocation, cleanState, expertiseStr, cleanAvailability || 'Available', cleanDescription || null, descTranslationsStr, cleanedPhone, cleanedWhatsapp, imagePath || null]
     );
@@ -1474,7 +1474,7 @@ app.get('/api/harvesters', async (req, res) => {
   }
 
   if (sortBy === 'ratingHighest') {
-    queryStr += ' ORDER BY "avgRating" DESC, "ratingCount" DESC, h.created_at DESC';
+    queryStr += ' ORDER BY avgRating DESC, ratingCount DESC, h.created_at DESC';
   } else {
     queryStr += ' ORDER BY h.created_at DESC';
   }
@@ -2009,7 +2009,7 @@ app.get('/api/messages', authenticateToken, async (req, res) => {
         UNION
         SELECT DISTINCT receiver_id FROM messages WHERE sender_id = ?
       )
-      ORDER BY "lastMessageTime" DESC
+      ORDER BY lastMessageTime DESC
     `, [currentUserId, currentUserId, currentUserId, currentUserId, currentUserId, currentUserId, currentUserId]);
 
     res.json(chatPartners);
@@ -2075,7 +2075,7 @@ app.put('/api/messages/unread/mark-read', authenticateToken, async (req, res) =>
     return res.status(400).json({ error: 'messageIds must be a non-empty array' });
   }
   try {
-    await db.query('UPDATE messages SET is_read = 1 WHERE receiver_id = ? AND id = ANY(?)', [req.user.id, messageIds]);
+    await db.query('UPDATE messages SET is_read = 1 WHERE receiver_id = ? AND id IN (?)', [req.user.id, messageIds]);
     res.json({ message: 'Messages marked as read' });
   } catch (err) {
     logger.error(err);
@@ -2177,7 +2177,7 @@ app.get('/api/blogs', async (req, res) => {
     SELECT b.*,
       (SELECT COUNT(*) FROM blog_likes WHERE blog_id = b.id) AS likes_count,
       (SELECT COUNT(*) FROM blog_comments WHERE blog_id = b.id) AS comments_count,
-      CAST(CASE WHEN ?::text IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM blog_likes WHERE blog_id = b.id AND user_id = ?) END AS INTEGER) AS has_liked
+      CAST(CASE WHEN ? IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM blog_likes WHERE blog_id = b.id AND user_id = ?) END AS UNSIGNED) AS has_liked
     FROM blogs b
     WHERE 1=1
   `;
@@ -2193,7 +2193,7 @@ app.get('/api/blogs', async (req, res) => {
   }
 
   if (seed) {
-    queryStr += ' ORDER BY RANDOM()';
+    queryStr += ' ORDER BY RAND()';
   } else {
     queryStr += ' ORDER BY b.id DESC';
   }
@@ -2226,7 +2226,7 @@ app.get('/api/blogs/:id', async (req, res) => {
       SELECT b.*,
         (SELECT COUNT(*) FROM blog_likes WHERE blog_id = b.id) AS likes_count,
         (SELECT COUNT(*) FROM blog_comments WHERE blog_id = b.id) AS comments_count,
-        CAST(CASE WHEN ?::text IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM blog_likes WHERE blog_id = b.id AND user_id = ?) END AS INTEGER) AS has_liked
+        CAST(CASE WHEN ? IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM blog_likes WHERE blog_id = b.id AND user_id = ?) END AS UNSIGNED) AS has_liked
       FROM blogs b
       WHERE b.id = ?
     `, [currentUserId, currentUserId, blogId]);
@@ -2263,7 +2263,7 @@ app.post('/api/blogs/:id/like', authenticateToken, async (req, res) => {
 
   try {
     if (liked) {
-      await db.query('INSERT INTO blog_likes (blog_id, user_id) VALUES (?, ?) ON CONFLICT DO NOTHING', [blogId, userId]);
+      await db.query('INSERT IGNORE INTO blog_likes (blog_id, user_id) VALUES (?, ?)', [blogId, userId]);
     } else {
       await db.query('DELETE FROM blog_likes WHERE blog_id = ? AND user_id = ?', [blogId, userId]);
     }
@@ -2295,12 +2295,12 @@ app.post('/api/blogs/:id/comments', authenticateToken, async (req, res) => {
     const cleanUserName = sanitizeInput(userName);
 
     const [result] = await db.query(
-      'INSERT INTO blog_comments (blog_id, user_id, user_name, content) VALUES (?, ?, ?, ?) RETURNING id',
+      'INSERT INTO blog_comments (blog_id, user_id, user_name, content) VALUES (?, ?, ?, ?)',
       [blogId, userId, cleanUserName, cleanContent]
     );
 
     res.status(201).json({
-      id: result[0].id,
+      id: result.insertId,
       blog_id: parseInt(blogId, 10),
       user_id: userId,
       user_name: cleanUserName,
@@ -2381,7 +2381,7 @@ app.put('/api/admin/settings', authenticateToken, isAdmin, async (req, res) => {
 
   try {
     await db.query(
-      'INSERT INTO site_settings (setting_key, setting_value) VALUES (?, ?) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value',
+      'INSERT INTO site_settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)',
       ['enquiry_background', enquiry_background]
     );
     res.json({ message: 'Settings updated successfully' });
@@ -2428,7 +2428,7 @@ app.get('/api/admin/stats', authenticateToken, isAdmin, async (req, res) => {
     const [loginLogs] = await db.query(`
       SELECT login_date, COUNT(DISTINCT user_id) as count
       FROM login_logs
-      WHERE login_date >= CURRENT_DATE - INTERVAL '6 days'
+      WHERE login_date >= CURDATE() - INTERVAL 6 DAY
       GROUP BY login_date
       ORDER BY login_date ASC
     `);
@@ -3560,7 +3560,7 @@ app.post('/api/ratings', authenticateToken, async (req, res) => {
     await db.query(
       `INSERT INTO ratings (id, rater_id, target_type, target_id, rating, review)
        VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (rater_id, target_type, target_id) DO UPDATE SET rating = EXCLUDED.rating, review = EXCLUDED.review`,
+       ON DUPLICATE KEY UPDATE rating = VALUES(rating), review = VALUES(review)`,
       [ratingId, raterId, targetType, targetId, numRating, cleanReview || null]
     );
 
@@ -3955,14 +3955,14 @@ app.post('/api/admin/blogs', authenticateToken, isAdmin, async (req, res) => {
 
   try {
     const [result] = await db.query(
-      'INSERT INTO blogs (title, category, short_description, content, date, image_url, views) VALUES (?, ?, ?, ?, ?, ?, 0) RETURNING id',
+      'INSERT INTO blogs (title, category, short_description, content, date, image_url, views) VALUES (?, ?, ?, ?, ?, ?, 0)',
       [title, category, short_description, content, blogDate, image_url || null]
     );
 
     res.status(201).json({
       success: true,
       blog: {
-        id: result[0].id,
+        id: result.insertId,
         title,
         category,
         short_description,
@@ -4283,7 +4283,7 @@ app.put('/api/admin/translation-overrides', authenticateToken, isAdmin, async (r
 
   try {
     await db.query(
-      'INSERT INTO translation_overrides (lang, namespace, key_path, value) VALUES (?, ?, ?, ?) ON CONFLICT (lang, namespace, key_path) DO UPDATE SET value = EXCLUDED.value',
+      'INSERT INTO translation_overrides (lang, namespace, key_path, value) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)',
       [lang, namespace, key_path, value]
     );
 
@@ -4297,7 +4297,7 @@ app.put('/api/admin/translation-overrides', authenticateToken, isAdmin, async (r
           const translatedValue = translatedArr[0] || value;
 
           await db.query(
-            'INSERT INTO translation_overrides (lang, namespace, key_path, value) VALUES (?, ?, ?, ?) ON CONFLICT (lang, namespace, key_path) DO UPDATE SET value = EXCLUDED.value',
+            'INSERT INTO translation_overrides (lang, namespace, key_path, value) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)',
             [targetLang, namespace, key_path, translatedValue]
           );
         }
@@ -4510,7 +4510,7 @@ app.post('/api/translate', async (req, res) => {
     const translatedText = translated[0] || text;
 
     await db.query(
-      'INSERT INTO dynamic_translations (source_hash, source_text, lang, translated_text) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
+      'INSERT IGNORE INTO dynamic_translations (source_hash, source_text, lang, translated_text) VALUES (?, ?, ?, ?)',
       [sourceHash, text, targetLang, translatedText]
     );
 
@@ -4529,18 +4529,18 @@ app.get('/api/admin/dashboard-stats', authenticateToken, async (req, res) => {
     const [enquiryRes] = await db.query('SELECT COUNT(*) as count FROM enquiries');
 
     const [usersChartRes] = await db.query(`
-      SELECT TO_CHAR(created_at, 'Mon DD') as label, COUNT(*) as value 
+      SELECT DATE_FORMAT(created_at, '%b %d') as label, COUNT(*) as value 
       FROM users 
-      WHERE created_at >= CURRENT_DATE - INTERVAL '7 days'
-      GROUP BY TO_CHAR(created_at, 'Mon DD')
+      WHERE created_at >= CURDATE() - INTERVAL 7 DAY
+      GROUP BY DATE_FORMAT(created_at, '%b %d')
       ORDER BY MIN(created_at) ASC
     `);
 
     const [harvestersChartRes] = await db.query(`
-      SELECT TO_CHAR(created_at, 'Mon DD') as label, COUNT(*) as value 
+      SELECT DATE_FORMAT(created_at, '%b %d') as label, COUNT(*) as value 
       FROM harvesters 
-      WHERE created_at >= CURRENT_DATE - INTERVAL '7 days'
-      GROUP BY TO_CHAR(created_at, 'Mon DD')
+      WHERE created_at >= CURDATE() - INTERVAL 7 DAY
+      GROUP BY DATE_FORMAT(created_at, '%b %d')
       ORDER BY MIN(created_at) ASC
     `);
 
@@ -4779,7 +4779,7 @@ app.get('/api/admin/security/dashboard', authenticateToken, isAdmin, async (req,
 // Automated 20-Day Cleanup Job
 const runSecurityLogsCleanup = async () => {
   try {
-    const [result] = await db.query("DELETE FROM security_logs WHERE timestamp < NOW() - INTERVAL '20 days'");
+    const [result] = await db.query('DELETE FROM security_logs WHERE timestamp < NOW() - INTERVAL 20 DAY');
     if (result.affectedRows > 0) {
       logger.info(`Automated Security Logs Cleanup: Pruned ${result.affectedRows} log entries older than 20 days.`);
     }
