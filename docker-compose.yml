@@ -1,22 +1,21 @@
 services:
-  # 1. Local PostgreSQL Database (used when DATABASE_URL is not overridden with Aiven/AWS RDS)
-  postgres-db:
-    image: postgres:16-alpine
+  # 1. Local MySQL 8 Database (used when DATABASE_URL is not overridden with Aiven/AWS RDS MySQL)
+  mysql-db:
+    image: mysql:8.0
     container_name: tractor-seva-db
     restart: always
     environment:
-      POSTGRES_DB: tractor_seva
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: tractor_seva_password_123
+      MYSQL_DATABASE: tractor_seva
+      MYSQL_ROOT_PASSWORD: tractor_seva_password_123
     ports:
-      - "5432:5432"
+      - "3306:3306"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - mysqldata:/var/lib/mysql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d tractor_seva"]
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -ptractor_seva_password_123"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   # 2. Optional Local S3-Compatible Storage (enable with: docker compose --profile local-s3 up)
   minio:
@@ -45,7 +44,7 @@ services:
     container_name: tractor-seva-app
     restart: always
     depends_on:
-      postgres-db:
+      mysql-db:
         condition: service_healthy
     ports:
       - "5000:5000"
@@ -55,7 +54,7 @@ services:
       LOG_TO_CONSOLE: ${LOG_TO_CONSOLE:-true}
       TRUST_PROXY: ${TRUST_PROXY:-1}
       FORCE_HTTPS: ${FORCE_HTTPS:-false}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:tractor_seva_password_123@postgres-db:5432/tractor_seva}
+      DATABASE_URL: ${DATABASE_URL:-mysql://root:tractor_seva_password_123@mysql-db:3306/tractor_seva}
       DB_SSL_REQUIRED: ${DB_SSL_REQUIRED:-false}
       DB_SSL_REJECT_UNAUTHORIZED: ${DB_SSL_REJECT_UNAUTHORIZED:-true}
       JWT_SECRET: ${JWT_SECRET:-8f7d9a6c4b2e1f0e3d5c7b9a1f3e5d7c9b1a3f5e7d9c1b3a5f7d9e1c3b5a7f9d}
@@ -77,6 +76,6 @@ services:
       - uploads_data:/app/backend/uploads
 
 volumes:
-  pgdata:
+  mysqldata:
   uploads_data:
   minio_data:
