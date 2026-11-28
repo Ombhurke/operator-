@@ -1,0 +1,19 @@
+# Ignore heavy/host-specific folders and secrets from Docker build context
+**/node_modules
+**/.pnpm-store
+**/dist
+**/build
+**/logs
+**/uploads
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.gitignore
+*.pem
+*.crt
+*.key
+*.sql
+*.dump
+**/vite_log.txt
+*.log

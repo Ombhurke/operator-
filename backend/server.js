@@ -24,6 +24,21 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const JWT_SECRET = process.env.JWT_SECRET;
 
+// Trust first reverse proxy (AWS ALB, CloudFront, Nginx, Render, etc.) for accurate client IP & rate limiting
+const trustProxySetting = process.env.TRUST_PROXY;
+app.set(
+  'trust proxy',
+  trustProxySetting === undefined
+    ? 1
+    : trustProxySetting === 'true'
+      ? true
+      : trustProxySetting === 'false'
+        ? false
+        : Number.isNaN(Number(trustProxySetting))
+          ? trustProxySetting
+          : Number(trustProxySetting)
+);
+
 // 1. Environment Variables Check
 if (!process.env.DATABASE_URL && (!process.env.DB_HOST || !process.env.DB_USER || !process.env.DB_PASSWORD)) {
   console.error('FATAL: Database configuration is missing. Set DATABASE_URL or DB_HOST, DB_USER, DB_PASSWORD in .env.');
@@ -40,13 +55,22 @@ if (JWT_SECRET.length < 32) {
   process.exit(1);
 }
 
-// 2. Structured Logger with Winston (File-only in production to prevent endpoint/data leaks on console)
+// 2. Structured Logger with Winston (Ensure logs dir exists; allow stdout in containers via LOG_TO_CONSOLE=true)
+const logsDir = path.join(__dirname, 'logs');
+if (!fs.existsSync(logsDir)) {
+  try {
+    fs.mkdirSync(logsDir, { recursive: true });
+  } catch (err) {
+    console.error('Failed to create logs directory:', err.message);
+  }
+}
+
 const logTransports = [
-  new winston.transports.File({ filename: 'logs/error.log', level: 'error' }),
-  new winston.transports.File({ filename: 'logs/combined.log' })
+  new winston.transports.File({ filename: path.join(logsDir, 'error.log'), level: 'error' }),
+  new winston.transports.File({ filename: path.join(logsDir, 'combined.log') })
 ];
 
-if (process.env.DEBUG === 'true' || process.env.NODE_ENV === 'development_verbose') {
+if (process.env.LOG_TO_CONSOLE === 'true' || process.env.DEBUG === 'true' || process.env.NODE_ENV === 'development_verbose') {
   logTransports.push(new winston.transports.Console({ format: winston.format.simple() }));
 }
 
@@ -68,25 +92,67 @@ if (!fs.existsSync(uploadsDir)) {
   }
 }
 
-// Initialize AWS S3 Client if credentials are provided
+// Initialize AWS S3 Client if credentials are provided (supports optional S3-compatible endpoints for local/staging testing)
 const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, DeleteObjectsCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const s3Region = process.env.AWS_REGION || 'ap-south-1';
 const s3BucketName = process.env.AWS_S3_BUCKET_NAME || 'tractor-seva-harvester';
+const s3Endpoint = process.env.AWS_S3_ENDPOINT ? process.env.AWS_S3_ENDPOINT.replace(/\/+$/, '') : '';
+const s3ForcePathStyle = process.env.AWS_S3_FORCE_PATH_STYLE === 'true' || Boolean(s3Endpoint && process.env.AWS_S3_FORCE_PATH_STYLE !== 'false');
 
 let s3Client = null;
 if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
-  s3Client = new S3Client({
+  const s3Config = {
     region: s3Region,
     credentials: {
       accessKeyId: process.env.AWS_ACCESS_KEY_ID,
       secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
     }
-  });
+  };
+  if (s3Endpoint) {
+    s3Config.endpoint = s3Endpoint;
+  }
+  if (s3ForcePathStyle) {
+    s3Config.forcePathStyle = true;
+  }
+  s3Client = new S3Client(s3Config);
+}
+
+function buildS3PublicUrl(keyPath) {
+  if (s3Endpoint) {
+    return s3ForcePathStyle
+      ? `${s3Endpoint}/${s3BucketName}/${keyPath}`
+      : `${s3Endpoint}/${keyPath}`;
+  }
+  return `https://${s3BucketName}.s3.${s3Region}.amazonaws.com/${keyPath}`;
+}
+
+function extractS3Key(filePath) {
+  if (!filePath || typeof filePath !== 'string') return null;
+  if (filePath.includes('.amazonaws.com/')) {
+    try {
+      const urlObj = new URL(filePath);
+      return decodeURIComponent(urlObj.pathname.substring(1));
+    } catch (e) {}
+  }
+  if (s3Endpoint && filePath.startsWith(s3Endpoint)) {
+    try {
+      const urlObj = new URL(filePath);
+      let pathname = decodeURIComponent(urlObj.pathname.replace(/^\/+/, ''));
+      if (pathname.startsWith(`${s3BucketName}/`)) {
+        pathname = pathname.slice(s3BucketName.length + 1);
+      }
+      return pathname || null;
+    } catch (e) {}
+  }
+  if (!filePath.startsWith('http') && !filePath.startsWith('/')) {
+    return filePath;
+  }
+  return null;
 }
 
 /**
- * Universal Storage Uploader: Uploads to AWS S3, or saves to local /uploads
+ * Universal Storage Uploader: Uploads to AWS S3 (or S3-compatible endpoint), or saves to local /uploads
  */
 async function uploadToStorage(fileBuffer, mimeType, keyPath) {
   if (s3Client) {
@@ -98,7 +164,7 @@ async function uploadToStorage(fileBuffer, mimeType, keyPath) {
         ContentType: mimeType || 'image/jpeg',
       });
       await s3Client.send(command);
-      return `https://${s3BucketName}.s3.${s3Region}.amazonaws.com/${keyPath}`;
+      return buildS3PublicUrl(keyPath);
     } catch (err) {
       logger.error('AWS S3 Upload failed, falling back: ' + err.message);
     }
@@ -118,40 +184,30 @@ async function uploadToStorage(fileBuffer, mimeType, keyPath) {
 async function getImageUrl(filePath) {
   if (!filePath) return null;
 
-  // If it's already a local uploads path or non-S3 external URL, return as-is
-  if (filePath.startsWith('/uploads/')) return filePath;
-  if (filePath.startsWith('http://')) return filePath;
+  // Keep relative frontend/local paths (e.g., /uploads/..., /blog-punjab-farmers.png) as-is
+  if (filePath.startsWith('/')) return filePath;
 
-  let s3Key = filePath;
+  const extractedKey = extractS3Key(filePath);
 
-  // Only attempt S3 prefix stripping when S3 is actually configured
-  if (s3Client) {
-    if (filePath.includes('.amazonaws.com')) {
-      try {
-        const urlObj = new URL(filePath);
-        s3Key = decodeURIComponent(urlObj.pathname.substring(1));
-      } catch (e) {}
-    } else if (filePath.startsWith('https://')) {
-      // External HTTPS URL not related to our S3 — return as-is
-      return filePath;
-    }
-
+  if (s3Client && extractedKey) {
     try {
       const command = new GetObjectCommand({
         Bucket: s3BucketName,
-        Key: s3Key
+        Key: extractedKey
       });
       const presignedUrl = await getSignedUrl(s3Client, command, { expiresIn: 86400 });
       return presignedUrl;
     } catch (err) {
-      return `https://${s3BucketName}.s3.${s3Region}.amazonaws.com/${s3Key}`;
+      return buildS3PublicUrl(extractedKey);
     }
   }
 
-  // No S3 client — if it's an external HTTPS URL, return as-is
-  if (filePath.startsWith('https://')) return filePath;
+  // External HTTP/HTTPS URL (or S3 URL when S3 client isn't initialized)
+  if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
+    return filePath;
+  }
 
-  return `/uploads/${s3Key.replace(/[\/\\]/g, '_')}`;
+  return `/uploads/${filePath.replace(/[\/\\]/g, '_')}`;
 }
 
 // Middlewares
@@ -167,7 +223,7 @@ app.use(helmet({
       connectSrc: ["'self'", "https:", "http:", "ws:", "wss:"],
       frameSrc: ["'self'"],
       objectSrc: ["'none'"],
-      upgradeInsecureRequests: [],
+      ...(process.env.FORCE_HTTPS === 'true' ? { upgradeInsecureRequests: [] } : {}),
     },
   },
   crossOriginEmbedderPolicy: false,
@@ -789,11 +845,8 @@ app.post('/api/auth/google', authLimiter, async (req, res) => {
       isNewUser
     });
   } catch (error) {
-    console.error('Error in /api/auth/google:', error);
-    if (error.message && (error.message.includes('tenant') || error.message.includes('connect') || error.message.includes('database') || error.code === 'XX000')) {
-      return res.status(500).json({ error: 'Database connection failed: The database is offline or paused. Please restore or configure your database.' });
-    }
-    res.status(400).json({ error: 'Authentication failed: ' + error.message });
+    logger.error('Error verifying Google token:', error.message);
+    res.status(400).json({ error: 'Authentication failed: Invalid Google ID token.' });
   }
 });
 
@@ -2883,13 +2936,6 @@ function parseImagePaths(imagePath) {
   return [trimmed];
 }
 
-// Helper to resolve file paths/URLs
-async function getImageUrl(pathOrUrl) {
-  if (!pathOrUrl) return null;
-  if (pathOrUrl.startsWith('http')) return pathOrUrl;
-  return `/uploads/${path.basename(pathOrUrl)}`;
-}
-
 // Helper to remove files from AWS S3 or local storage
 async function deleteFromStorage(paths) {
   if (!paths || paths.length === 0) return;
@@ -2912,16 +2958,11 @@ async function deleteFromStorage(paths) {
       } catch (err) {
         logger.error(`Failed to delete local file ${fullPath}: ` + err.message);
       }
-    } else if (p.includes('.amazonaws.com/')) {
-      // AWS S3 Full URL
-      try {
-        const urlObj = new URL(p);
-        const key = decodeURIComponent(urlObj.pathname.substring(1));
-        if (key) s3Keys.push(key);
-      } catch (e) {}
-    } else if (!p.startsWith('http')) {
-      // Raw S3 Key
-      s3Keys.push(p);
+    } else {
+      const extractedKey = extractS3Key(p);
+      if (extractedKey) {
+        s3Keys.push(extractedKey);
+      }
     }
   }
 
@@ -3679,8 +3720,6 @@ app.post('/api/admin/blogs/generate', authenticateToken, isAdmin, async (req, re
     return res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server. Please add it to your server/.env file.' });
   }
 
-  const modelName = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
-
   const prompt = `You are an expert agriculture content writer and professional blog author for the Tractor Sewa platform.
 Write a highly engaging, informative, and practical blog post in English. It should read like a premium, narrative article, not an academic document. It must connect with machine owners, tractor/harvester operators, and farmers.
 
@@ -3718,7 +3757,6 @@ Do not wrap the JSON in markdown code blocks. Return raw JSON text only.`;
   const modelName = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
 
   try {
-    logger.info(`Generating blog strictly using Gemini model: ${modelName}`);
     const response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
       {
@@ -3748,13 +3786,13 @@ Do not wrap the JSON in markdown code blocks. Return raw JSON text only.`;
     if (!response.ok) {
       geminiFailed = true;
       const errorText = await response.text();
-      logger.error(`Gemini API (${modelName}) Error: ${errorText}`);
+      logger.error('Gemini API Error: ' + errorText);
       try {
         const errorJson = JSON.parse(errorText);
         const code = errorJson.error?.code;
         const status = errorJson.error?.status;
         const msg = errorJson.error?.message || '';
-
+        
         if (code === 503 || status === 'UNAVAILABLE' || msg.includes('overloaded') || msg.includes('demand')) {
           geminiErrorReason = 'MODEL IS BUSY (503 Service Unavailable)';
         } else if (code === 429 || status === 'RESOURCE_EXHAUSTED' || msg.includes('limit') || msg.includes('exhausted')) {
@@ -3778,7 +3816,7 @@ Do not wrap the JSON in markdown code blocks. Return raw JSON text only.`;
       }
     }
   } catch (error) {
-    logger.error(`Gemini call (${modelName}) failed with exception: ` + error.stack);
+    logger.error('Gemini call failed with exception: ' + error.stack);
     geminiFailed = true;
     geminiErrorReason = error.message;
   }
@@ -3989,9 +4027,9 @@ app.delete('/api/admin/blogs/:id', authenticateToken, isAdmin, async (req, res) 
       return res.status(404).json({ error: 'Blog not found' });
     }
 
-    // Clean up blog cover image from Supabase storage
+    // Clean up blog cover image from storage
     if (existing[0].image_url) {
-      await deleteFromSupabase(existing[0].image_url);
+      await deleteFromStorage(existing[0].image_url);
     }
 
     const activePool = await db.getPool();
@@ -4029,16 +4067,16 @@ app.delete('/api/admin/operators/:id', authenticateToken, isAdmin, async (req, r
       return res.status(404).json({ error: 'Operator listing not found' });
     }
 
-    // Gather and delete files from Supabase
-    const supabaseFiles = [];
+    // Gather and delete operator files from storage
+    const filesToDelete = [];
     const op = existing[0];
-    if (op.image_path) supabaseFiles.push(op.image_path);
-    if (op.selfie_image_path) supabaseFiles.push(op.selfie_image_path);
-    if (op.license_front_path) supabaseFiles.push(op.license_front_path);
-    if (op.license_back_path) supabaseFiles.push(op.license_back_path);
+    if (op.image_path) filesToDelete.push(op.image_path);
+    if (op.selfie_image_path) filesToDelete.push(op.selfie_image_path);
+    if (op.license_front_path) filesToDelete.push(op.license_front_path);
+    if (op.license_back_path) filesToDelete.push(op.license_back_path);
     
-    if (supabaseFiles.length > 0) {
-      await deleteFromSupabase(supabaseFiles);
+    if (filesToDelete.length > 0) {
+      await deleteFromStorage(filesToDelete);
     }
 
     const activePool = await db.getPool();
@@ -4773,11 +4811,21 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal Server Error' });
 });
 
-// Serve frontend static files safely
-const frontendDist = path.join(__dirname, '../frontend/dist');
-if (fs.existsSync(frontendDist)) {
+// Serve frontend static files safely (Docker ./public or workspace ../frontend/dist)
+const frontendDistCandidates = [
+  path.join(__dirname, 'public'),
+  path.join(__dirname, '../frontend/dist')
+];
+const frontendDist = frontendDistCandidates.find((dir) =>
+  fs.existsSync(path.join(dir, 'index.html'))
+);
+
+if (frontendDist) {
   app.use(express.static(frontendDist));
   app.get('*', (req, res) => {
+    if (req.path.startsWith('/api/')) {
+      return res.status(404).json({ error: 'Endpoint not found' });
+    }
     const indexPath = path.join(frontendDist, 'index.html');
     if (fs.existsSync(indexPath)) {
       res.sendFile(indexPath);

@@ -3,7 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const dotenv = require('dotenv');
 
-// Try loading .env from root directory first, then fallback to current directory
+// Load backend/.env first, then workspace root .env, then fallback
+dotenv.config({ path: path.resolve(__dirname, '.env') });
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config();
 
@@ -30,10 +31,17 @@ const pgConfig = {
 };
 
 if (process.env.DATABASE_URL) {
-  pgConfig.connectionString = process.env.DATABASE_URL;
+  try {
+    const dbUrl = new URL(process.env.DATABASE_URL);
+    // Strip sslmode from query string so explicit pgConfig.ssl (CA / rejectUnauthorized) is authoritative
+    dbUrl.searchParams.delete('sslmode');
+    pgConfig.connectionString = dbUrl.toString();
+  } catch (e) {
+    pgConfig.connectionString = process.env.DATABASE_URL;
+  }
 }
 
-// Auto-detect PostgreSQL SSL CA certificate
+// Auto-detect PostgreSQL SSL CA certificate (supports Aiven Cloud, AWS RDS, etc.)
 const caCertCandidates = [
   process.env.DB_SSL_CA_PATH,
   path.join(__dirname, 'ca.pem'),
@@ -50,7 +58,20 @@ for (const p of caCertCandidates) {
   }
 }
 
-if (caCertPath) {
+const inlineCaPem = process.env.DB_SSL_CA_PEM
+  ? process.env.DB_SSL_CA_PEM.replace(/\\n/g, '\n')
+  : null;
+
+if (process.env.DB_SSL_REQUIRED === 'false' || process.env.DB_SSL === 'false') {
+  pgConfig.ssl = false;
+} else if (process.env.DB_SSL_REJECT_UNAUTHORIZED === 'false') {
+  pgConfig.ssl = { rejectUnauthorized: false };
+} else if (inlineCaPem) {
+  pgConfig.ssl = {
+    rejectUnauthorized: true,
+    ca: inlineCaPem
+  };
+} else if (caCertPath) {
   try {
     pgConfig.ssl = {
       rejectUnauthorized: true,
@@ -545,8 +566,12 @@ async function seedTranslations(activePool) {
       return;
     }
 
-    const localesDir = path.resolve(__dirname, '../frontend/src/locales');
-    if (!fs.existsSync(localesDir)) return;
+    const localesCandidates = [
+      path.resolve(__dirname, 'locales'),
+      path.resolve(__dirname, '../frontend/src/locales')
+    ];
+    const localesDir = localesCandidates.find((dir) => fs.existsSync(dir));
+    if (!localesDir) return;
 
     const entriesToInsert = [];
     const langs = fs.readdirSync(localesDir);
