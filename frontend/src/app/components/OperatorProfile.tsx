@@ -61,6 +61,7 @@ import {
   TractorIllustration,
   WheatWatermark,
   AuthChooserDialog,
+  resolveMediaUrl,
 } from "./shared";
 import { toast } from "sonner";
 import districtsData from "./districts.json";
@@ -240,7 +241,7 @@ export function OperatorProfile() {
           <div className="flex flex-col sm:flex-row sm:items-end gap-4 mb-6">
             <div className="w-32 h-32 rounded-full bg-gradient-to-br from-[#172263] to-[#2E3F96] flex items-center justify-center ring-4 ring-white shadow-lg overflow-hidden shrink-0">
               {operator.image_path || operator.ownerProfilePic ? (
-                <img src={operator.image_path || operator.ownerProfilePic} alt={operator.name} className="w-full h-full object-cover" />
+                <img src={resolveMediaUrl(operator.image_path || operator.ownerProfilePic)} alt={operator.name} className="w-full h-full object-cover" />
               ) : (
                 <span className="text-white text-4xl font-bold">{operator.name.charAt(0)}</span>
               )}

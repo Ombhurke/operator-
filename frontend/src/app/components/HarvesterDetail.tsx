@@ -61,6 +61,7 @@ import {
   TractorIllustration,
   WheatWatermark,
   AuthChooserDialog,
+  resolveMediaUrl,
 } from "./shared";
 import { toast } from "sonner";
 import districtsData from "./districts.json";
@@ -306,7 +307,7 @@ export function HarvesterDetail() {
               <div className="flex items-center gap-4 mb-6">
                 <div className="w-14 h-14 rounded-full bg-gradient-to-br from-[#172263] to-[#D97706] flex items-center justify-center ring-2 ring-blue-100 shadow-sm shrink-0 overflow-hidden">
                   {harvester.ownerProfilePic ? (
-                    <img src={harvester.ownerProfilePic} alt={harvester.ownerName} className="w-full h-full object-cover" />
+                    <img src={resolveMediaUrl(harvester.ownerProfilePic)} alt={harvester.ownerName} className="w-full h-full object-cover" />
                   ) : (
                     <span className="text-white font-bold text-xl">{harvester.ownerName?.charAt(0) || 'U'}</span>
                   )}

@@ -54,6 +54,7 @@ import {
   DirectorySkeletonCard,
   AuthChooserDialog,
   getFirstImage,
+  resolveMediaUrl,
   DynamicText,
 } from "./shared";
 
@@ -610,7 +611,7 @@ export function Landing() {
             name: item.machineName,
             subtitle: item.ownerName,
             image: getFirstImage(item.imagePath),
-            ownerImage: item.ownerProfilePic,
+            ownerImage: resolveMediaUrl(item.ownerProfilePic),
             type: "harvester",
             ownerId: item.userId,
           }));
@@ -626,8 +627,8 @@ export function Landing() {
             id: item.id,
             name: item.name,
             subtitle: item.name,
-            image: item.image_path,
-            ownerImage: item.image_path,
+            image: resolveMediaUrl(item.image_path || item.ownerProfilePic),
+            ownerImage: resolveMediaUrl(item.ownerProfilePic || item.image_path),
             type: "operator",
             ownerId: item.user_id,
           }));

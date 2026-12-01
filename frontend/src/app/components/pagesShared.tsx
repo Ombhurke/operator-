@@ -1,6 +1,7 @@
 import React from "react";
 import districtsData from "./districts.json";
 import { CheckCircle2, XCircle, Clock } from "lucide-react";
+import { resolveMediaUrl } from "./shared";
 
 export const INDIAN_STATES = districtsData.states.map(s => s.state);
 
@@ -254,12 +255,16 @@ export function getAllImages(imagePath?: string | null): string[] {
     try {
       const arr = JSON.parse(trimmed);
       if (Array.isArray(arr) && arr.length > 0) {
-        return arr;
+        return arr.map((u: string) => resolveMediaUrl(u)).filter(Boolean);
       }
     } catch (e) {}
   }
   if (trimmed.includes(",")) {
-    return trimmed.split(",").map(p => p.trim()).filter(Boolean);
+    return trimmed
+      .split(/,(?=\s*(?:https?:\/\/|\/|img-|verifications\/))/i)
+      .map(p => resolveMediaUrl(p))
+      .filter(Boolean);
   }
-  return [trimmed];
+  const single = resolveMediaUrl(trimmed);
+  return single ? [single] : [];
 }

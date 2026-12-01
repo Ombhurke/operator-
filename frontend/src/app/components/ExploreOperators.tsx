@@ -64,6 +64,7 @@ import {
   AuthChooserDialog,
   ProfileCard,
   DirectorySkeletonCard,
+  resolveMediaUrl,
 } from "./shared";
 import { toast } from "sonner";
 import districtsData from "./districts.json";
@@ -268,8 +269,8 @@ export function ExploreOperators() {
                 id: op.id,
                 name: op.name,
                 subtitle: op.name,
-                image: op.image_path,
-                ownerImage: op.image_path,
+                image: resolveMediaUrl(op.image_path || op.ownerProfilePic),
+                ownerImage: resolveMediaUrl(op.ownerProfilePic || op.image_path),
                 type: "operator",
                 ownerId: op.user_id,
               };

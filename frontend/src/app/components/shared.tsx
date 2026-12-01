@@ -168,24 +168,27 @@ export function DirectorySkeletonCard() {
 
 // ---- Profile Card ----
 export function ProfileCard({ item, currentUserId, t }: { item: any; currentUserId: string | null; t: any }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const resolvedImage = resolveMediaUrl(item.image);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [resolvedImage]);
+
   return (
     <div
       className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_3px_15px_rgba(0,0,0,0.02)] hover:shadow-[0_10px_30px_rgba(23,34,99,0.07)] transition-all duration-300 flex flex-col overflow-hidden group hover:-translate-y-1"
     >
       <div className="p-3 flex flex-col gap-2 flex-1">
         <div className="relative w-full h-48 rounded-xl bg-slate-50 border border-slate-100 overflow-hidden flex items-center justify-center shrink-0">
-          {item.image ? (
+          {resolvedImage && !imgFailed ? (
             <img
-              src={item.image}
+              src={resolvedImage}
               alt={item.name}
               className="w-full h-full object-contain p-1 group-hover:scale-105 transition-transform duration-500"
-              onError={(e) => {
-                e.currentTarget.src = "";
-                e.currentTarget.className = "hidden";
-              }}
+              onError={() => setImgFailed(true)}
             />
-          ) : null}
-          {!item.image && (
+          ) : (
             <div className="w-full h-full flex items-center justify-center bg-slate-100 text-slate-400">
               {item.type === "harvester" ? (
                 <Tractor className="w-8 h-8 text-[#172263]/20" />
@@ -262,7 +265,7 @@ export function ProfileCard({ item, currentUserId, t }: { item: any; currentUser
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="w-5 h-5 rounded-full bg-slate-100 flex items-center justify-center text-[10px] font-bold text-slate-600 overflow-hidden shrink-0 border border-slate-200">
                 {item.ownerImage ? (
-                  <img src={item.ownerImage} alt={item.subtitle} className="w-full h-full object-cover" />
+                  <img src={resolveMediaUrl(item.ownerImage)} alt={item.subtitle} className="w-full h-full object-cover" />
                 ) : (
                   item.subtitle?.charAt(0)
                 )}
@@ -498,7 +501,7 @@ export function OperatorCard({
   verification_status?: string;
 }) {
   const { t } = useTranslation(["pages", "static", "shared"]);
-  const finalImage = imagePath || image_path;
+  const finalImage = resolveMediaUrl(imagePath || image_path);
   const isPreview = !localStorage.getItem("tractorsewa_token") && localStorage.getItem("tractorsewa_preview_mode") === "true";
 
   return (
@@ -579,6 +582,18 @@ export function OperatorCard({
   );
 }
 
+export function resolveMediaUrl(url?: string | null): string {
+  if (!url) return "";
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("/uploads/")) {
+    const backendUrl = import.meta.env.VITE_BACKEND_URL || "";
+    const base = backendUrl.endsWith("/") ? backendUrl.slice(0, -1) : backendUrl;
+    return `${base}${trimmed}`;
+  }
+  return trimmed;
+}
+
 export function getFirstImage(imagePath?: string | null): string {
   if (!imagePath) return "";
   const trimmed = imagePath.trim();
@@ -586,15 +601,15 @@ export function getFirstImage(imagePath?: string | null): string {
     try {
       const arr = JSON.parse(trimmed);
       if (Array.isArray(arr) && arr.length > 0) {
-        return arr[0];
+        return resolveMediaUrl(arr[0]);
       }
     } catch (e) {}
   }
   if (trimmed.includes(",")) {
-    const parts = trimmed.split(",");
-    if (parts.length > 0) return parts[0].trim();
+    const parts = trimmed.split(/,(?=\s*(?:https?:\/\/|\/|img-|verifications\/))/i);
+    if (parts.length > 0) return resolveMediaUrl(parts[0]);
   }
-  return trimmed;
+  return resolveMediaUrl(trimmed);
 }
 
 // ---- Harvester Card ----
@@ -658,7 +673,7 @@ export function HarvesterCard({
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded-full bg-gradient-to-br from-[#172263] to-[#D97706] flex items-center justify-center overflow-hidden shrink-0">
               {ownerProfilePic ? (
-                <img src={ownerProfilePic} alt={ownerName} className="w-full h-full object-cover" />
+                <img src={resolveMediaUrl(ownerProfilePic)} alt={ownerName} className="w-full h-full object-cover" />
               ) : (
                 <span className="text-white text-xs font-bold">{ownerName.charAt(0)}</span>
               )}
@@ -1389,7 +1404,7 @@ export function Navbar({ variant = "public" }: { variant?: "public" | "auth" }) 
                 <DropdownMenuTrigger asChild>
                   <button className="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold hover:opacity-90 transition-opacity overflow-hidden border border-[#E2E8F0] focus:outline-none focus:ring-2 focus:ring-[#172263] focus:ring-offset-2 relative">
                     <Avatar className="w-full h-full rounded-full">
-                      {userImage ? <AvatarImage src={userImage} alt={userName} /> : null}
+                      {userImage ? <AvatarImage src={resolveMediaUrl(userImage)} alt={userName} /> : null}
                       <AvatarFallback className="bg-gradient-to-br from-[#172263] to-[#D97706] text-white">
                         {userName.charAt(0)}
                       </AvatarFallback>

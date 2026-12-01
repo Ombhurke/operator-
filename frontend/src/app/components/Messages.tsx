@@ -61,6 +61,7 @@ import {
   TractorIllustration,
   WheatWatermark,
   AuthChooserDialog,
+  resolveMediaUrl,
 } from "./shared";
 import { toast } from "sonner";
 import districtsData from "./districts.json";
@@ -292,7 +293,7 @@ export function Messages() {
                         {isAdminUser ? (
                           <ShieldCheck size={20} className="text-white" />
                         ) : m.imagePath ? (
-                          <img src={m.imagePath} alt={m.name} className="w-full h-full object-cover" />
+                          <img src={resolveMediaUrl(m.imagePath)} alt={m.name} className="w-full h-full object-cover" />
                         ) : (
                           <span className="text-white font-extrabold text-sm">{m.name?.charAt(0)}</span>
                         )}
@@ -337,7 +338,7 @@ export function Messages() {
                     {active.role === 'admin' ? (
                       <ShieldCheck size={18} className="text-white" />
                     ) : active.imagePath ? (
-                      <img src={active.imagePath} alt={active.name} className="w-full h-full object-cover" />
+                      <img src={resolveMediaUrl(active.imagePath)} alt={active.name} className="w-full h-full object-cover" />
                     ) : (
                       <span className="text-white font-extrabold text-sm">{active.name?.charAt(0)}</span>
                     )}

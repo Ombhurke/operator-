@@ -61,6 +61,8 @@ import {
   TractorIllustration,
   WheatWatermark,
   AuthChooserDialog,
+  getFirstImage,
+  resolveMediaUrl,
 } from "./shared";
 import { toast } from "sonner";
 import districtsData from "./districts.json";
@@ -171,7 +173,7 @@ export function Profile() {
           <div className="relative shrink-0 select-none">
             <div className="w-32 h-32 rounded-full border-4 border-[#172263] flex items-center justify-center overflow-hidden bg-[#F4F6FA] shadow-sm">
               {user.imagePath || operatorProfile?.image_path ? (
-                <img src={user.imagePath || operatorProfile.image_path} alt={user.name} className="w-full h-full object-cover" />
+                <img src={resolveMediaUrl(user.imagePath || operatorProfile.image_path)} alt={user.name} className="w-full h-full object-cover" />
               ) : (
                 <span className="text-[#172263] text-5xl font-extrabold" style={{ fontFamily: "'Sora', sans-serif" }}>
                   {user.name?.charAt(0).toUpperCase()}
@@ -363,8 +365,8 @@ export function Profile() {
                     className="bg-[#ffffff] border border-zinc-200 rounded-xl overflow-hidden shadow-sm hover:shadow-md transition-all duration-200 group cursor-pointer flex flex-col hover:-translate-y-0.5"
                   >
                     <div className="aspect-[4/3] w-full bg-[#F4F6FA] relative overflow-hidden border-b border-zinc-200">
-                      {h.imagePath ? (
-                        <img src={h.imagePath} alt={h.machineName} className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" />
+                      {getFirstImage(h.imagePath) ? (
+                        <img src={getFirstImage(h.imagePath)} alt={h.machineName} className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center">
                           <Tractor size={32} className="text-zinc-400 group-hover:scale-110 transition-transform duration-300" />

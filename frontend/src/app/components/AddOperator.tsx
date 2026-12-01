@@ -354,6 +354,11 @@ export function AddOperator() {
         if (uploadRes.ok) {
           const uploadData = await uploadRes.json();
           imagePath = uploadData.url;
+        } else {
+          const uploadErr = await uploadRes.json().catch(() => ({}));
+          toast.error(uploadErr.error || t("addOperator.toastUploadFailed", { defaultValue: "Failed to upload profile photo. Please try a smaller image (max 5MB)." }));
+          setLoading(false);
+          return;
         }
       }
       const res = await fetch("/api/operators", {

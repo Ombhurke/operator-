@@ -116,6 +116,8 @@ if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
     s3Config.forcePathStyle = true;
   }
   s3Client = new S3Client(s3Config);
+} else if (process.env.NODE_ENV === 'production') {
+  logger.warn('AWS S3 credentials (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY) are not configured; uploads will fall back to local /uploads storage.');
 }
 
 function buildS3PublicUrl(keyPath) {
@@ -181,13 +183,45 @@ async function uploadToStorage(fileBuffer, mimeType, keyPath) {
   return `/uploads/${cleanFileName}`;
 }
 
-async function getImageUrl(filePath) {
-  if (!filePath) return null;
+function normalizeSingleStorageValue(singlePath) {
+  if (!singlePath || typeof singlePath !== 'string') return null;
+  const trimmed = singlePath.trim();
+  if (!trimmed) return null;
+
+  // Strip presigned query parameters back to canonical S3 URL before storing/comparing
+  const extractedKey = extractS3Key(trimmed);
+  if (extractedKey && (trimmed.includes('.amazonaws.com/') || (s3Endpoint && trimmed.startsWith(s3Endpoint)))) {
+    return buildS3PublicUrl(extractedKey);
+  }
+  return trimmed;
+}
+
+function normalizeStorageValue(rawPath) {
+  if (!rawPath || typeof rawPath !== 'string') return null;
+  const trimmed = rawPath.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return JSON.stringify(parsed.map(normalizeSingleStorageValue).filter(Boolean));
+      }
+    } catch (e) {}
+  }
+
+  return normalizeSingleStorageValue(trimmed);
+}
+
+async function resolveSingleImageUrl(singlePath) {
+  if (!singlePath || typeof singlePath !== 'string') return null;
+  const trimmed = singlePath.trim();
+  if (!trimmed) return null;
 
   // Keep relative frontend/local paths (e.g., /uploads/..., /blog-punjab-farmers.png) as-is
-  if (filePath.startsWith('/')) return filePath;
+  if (trimmed.startsWith('/')) return trimmed;
 
-  const extractedKey = extractS3Key(filePath);
+  const extractedKey = extractS3Key(trimmed);
 
   if (s3Client && extractedKey) {
     try {
@@ -195,19 +229,46 @@ async function getImageUrl(filePath) {
         Bucket: s3BucketName,
         Key: extractedKey
       });
-      const presignedUrl = await getSignedUrl(s3Client, command, { expiresIn: 86400 });
-      return presignedUrl;
+      return await getSignedUrl(s3Client, command, { expiresIn: 86400 });
     } catch (err) {
       return buildS3PublicUrl(extractedKey);
     }
   }
 
   // External HTTP/HTTPS URL (or S3 URL when S3 client isn't initialized)
-  if (filePath.startsWith('http://') || filePath.startsWith('https://')) {
-    return filePath;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
   }
 
-  return `/uploads/${filePath.replace(/[\/\\]/g, '_')}`;
+  return `/uploads/${trimmed.replace(/[\/\\]/g, '_')}`;
+}
+
+async function getImageUrl(filePath) {
+  if (!filePath || typeof filePath !== 'string') return null;
+  const trimmed = filePath.trim();
+  if (!trimmed) return null;
+
+  // Handle JSON-encoded image arrays (e.g. multi-photo harvester listings)
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        const resolved = (await Promise.all(parsed.map(resolveSingleImageUrl))).filter(Boolean);
+        return JSON.stringify(resolved);
+      }
+    } catch (e) {}
+  }
+
+  // Handle comma-separated image lists without breaking query params inside a single URL
+  if (trimmed.includes(',') && (!trimmed.includes('?') || /,(?=\s*(?:https?:\/\/|\/|img-|verifications\/))/i.test(trimmed))) {
+    const parts = trimmed.split(/,(?=\s*(?:https?:\/\/|\/|img-|verifications\/))/i).map(p => p.trim()).filter(Boolean);
+    if (parts.length > 1) {
+      const resolved = (await Promise.all(parts.map(resolveSingleImageUrl))).filter(Boolean);
+      return resolved.join(',');
+    }
+  }
+
+  return resolveSingleImageUrl(trimmed);
 }
 
 // Middlewares
@@ -838,7 +899,7 @@ app.post('/api/auth/google', authLimiter, async (req, res) => {
         name: user.name,
         email: user.email,
         role: user.role || 'user',
-        image_path: user.image_path || null,
+        image_path: (await getImageUrl(user.image_path)) || null,
         phone: user.phone || null,
         state: user.state || null
       },
@@ -999,7 +1060,8 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
     const [operators] = await db.query('SELECT COUNT(*) as count FROM operators WHERE user_id = ?', [req.user.id]);
     const [requests] = await db.query('SELECT COUNT(*) as count FROM requests WHERE user_id = ?', [req.user.id]);
 
-    const userObj = { ...users[0], imagePath: users[0].image_path };
+    const resolvedAvatar = await getImageUrl(users[0].image_path);
+    const userObj = { ...users[0], image_path: resolvedAvatar, imagePath: resolvedAvatar };
 
     res.json({
       ...userObj,
@@ -1064,14 +1126,15 @@ app.put('/api/profile', authenticateToken, async (req, res) => {
     // Retrieve old avatar to clean up storage if updated
     const [userRows] = await db.query('SELECT image_path FROM users WHERE id = ?', [req.user.id]);
     const oldAvatar = userRows.length > 0 ? userRows[0].image_path : null;
+    const normalizedImagePath = normalizeStorageValue(imagePath);
 
     await db.query(
       'UPDATE users SET name = ?, state = ?, phone = ?, bio = ?, image_path = ? WHERE id = ?',
-      [cleanName, cleanState || null, cleanedPhone, cleanBio || null, imagePath || null, req.user.id]
+      [cleanName, cleanState || null, cleanedPhone, cleanBio || null, normalizedImagePath || null, req.user.id]
     );
 
-    // If old avatar exists and is different from the newly set one, delete it from storage
-    if (oldAvatar && oldAvatar !== imagePath) {
+    // If old avatar exists and points to a different object, delete it from storage
+    if (oldAvatar && normalizeStorageValue(oldAvatar) !== normalizedImagePath) {
       await deleteFromStorage(oldAvatar);
     }
 
@@ -1088,7 +1151,10 @@ app.get('/api/users/:id', authenticateToken, async (req, res) => {
     if (users.length === 0) {
       return res.status(404).json({ error: 'User not found' });
     }
-    res.json(users[0]);
+    res.json({
+      ...users[0],
+      imagePath: await getImageUrl(users[0].imagePath)
+    });
   } catch (error) {
     logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
@@ -1102,9 +1168,12 @@ app.get('/api/operators', async (req, res) => {
   const userRole = caller ? caller.role : null;
   let queryStr = `
     SELECT o.*,
+           u.name as "ownerName",
+           u.image_path as "ownerProfilePic",
            COALESCE((SELECT AVG(rating) FROM ratings WHERE target_type = 'operator' AND target_id = o.id), 0) as "avgRating",
            (SELECT COUNT(*) FROM ratings WHERE target_type = 'operator' AND target_id = o.id) as "ratingCount"
     FROM operators o
+    LEFT JOIN users u ON o.user_id = u.id
     WHERE 1=1
   `;
   const queryParams = [];
@@ -1282,9 +1351,9 @@ app.post('/api/operators', authenticateToken, async (req, res) => {
          description_translations = VALUES(description_translations),
          phone = VALUES(phone),
          whatsapp = VALUES(whatsapp),
-         image_path = VALUES(image_path),
+         image_path = COALESCE(VALUES(image_path), image_path),
          is_profile_completed = 1`,
-      [require('crypto').randomUUID(), req.user.id, cleanName, experience, cleanLocation, cleanState, expertiseStr, cleanAvailability || 'Available', cleanDescription || null, descTranslationsStr, cleanedPhone, cleanedWhatsapp, imagePath || null]
+      [require('crypto').randomUUID(), req.user.id, cleanName, experience, cleanLocation, cleanState, expertiseStr, cleanAvailability || 'Available', cleanDescription || null, descTranslationsStr, cleanedPhone, cleanedWhatsapp, normalizeStorageValue(imagePath) || null]
     );
 
     res.status(201).json({ message: 'Operator profile saved successfully' });
@@ -1737,7 +1806,7 @@ app.put('/api/harvesters/:id', authenticateToken, async (req, res) => {
         cleanedWhatsapp,
         cleanDescription || null,
         descTranslationsStr,
-        imagePath !== undefined ? imagePath : harvester.image_path,
+        imagePath !== undefined ? normalizeStorageValue(imagePath) : harvester.image_path,
         cleanSerialNo || null,
         cleanChassisNo || null,
         cleanMfgMonthYear || null,
@@ -1838,7 +1907,7 @@ app.get('/api/requests', authenticateToken, async (req, res) => {
     }
 
     const [rows] = await db.query(queryStr, queryParams);
-    const formattedRows = rows.map(r => ({
+    const formattedRows = await Promise.all(rows.map(async r => ({
       id: r.id,
       userId: r.user_id,
       type: r.type,
@@ -1851,8 +1920,8 @@ app.get('/api/requests', authenticateToken, async (req, res) => {
       description: r.description,
       requesterName: r.requesterName,
       requesterPhone: r.requesterPhone,
-      requesterProfilePic: r.requesterProfilePic
-    }));
+      requesterProfilePic: await getImageUrl(r.requesterProfilePic)
+    })));
     res.json(formattedRows);
   } catch (error) {
     logger.error(error);
@@ -1886,7 +1955,7 @@ app.get('/api/requests/:id', authenticateToken, async (req, res) => {
       description: r.description,
       requesterName: r.requesterName,
       requesterPhone: r.requesterPhone,
-      requesterProfilePic: r.requesterProfilePic
+      requesterProfilePic: await getImageUrl(r.requesterProfilePic)
     });
   } catch (error) {
     logger.error(error);
@@ -1989,7 +2058,11 @@ app.get('/api/messages', authenticateToken, async (req, res) => {
         ORDER BY m.created_at ASC
       `, [currentUserId, chatPartnerId, chatPartnerId, currentUserId]);
       
-      return res.json(messages);
+      const resolvedMessages = await Promise.all(messages.map(async m => ({
+        ...m,
+        senderImagePath: await getImageUrl(m.senderImagePath)
+      })));
+      return res.json(resolvedMessages);
     }
 
     // Default: Get list of users the current user has chatted with
@@ -2012,7 +2085,11 @@ app.get('/api/messages', authenticateToken, async (req, res) => {
       ORDER BY lastMessageTime DESC
     `, [currentUserId, currentUserId, currentUserId, currentUserId, currentUserId, currentUserId, currentUserId]);
 
-    res.json(chatPartners);
+    const resolvedPartners = await Promise.all(chatPartners.map(async p => ({
+      ...p,
+      imagePath: await getImageUrl(p.imagePath)
+    })));
+    res.json(resolvedPartners);
   } catch (error) {
     logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
@@ -2062,7 +2139,11 @@ app.get('/api/messages/unread', authenticateToken, async (req, res) => {
       WHERE m.receiver_id = ? AND m.is_read = 0
       ORDER BY m.created_at ASC
     `, [req.user.id]);
-    res.json(rows);
+    const resolvedRows = await Promise.all(rows.map(async r => ({
+      ...r,
+      senderProfilePic: await getImageUrl(r.senderProfilePic)
+    })));
+    res.json(resolvedRows);
   } catch (err) {
     logger.error(err);
     res.status(500).json({ error: 'Internal Server Error' });
@@ -2209,7 +2290,11 @@ app.get('/api/blogs', async (req, res) => {
 
   try {
     const [rows] = await db.query(queryStr, queryParams);
-    res.json(rows);
+    const resolvedRows = await Promise.all(rows.map(async b => ({
+      ...b,
+      image_url: await getImageUrl(b.image_url)
+    })));
+    res.json(resolvedRows);
   } catch (error) {
     logger.error(error);
     res.status(500).json({ error: 'Internal Server Error' });
@@ -2247,6 +2332,7 @@ app.get('/api/blogs/:id', async (req, res) => {
     `, [blogId]);
 
     const blogData = rows[0];
+    blogData.image_url = await getImageUrl(blogData.image_url);
     blogData.comments = comments;
     blogData.views = (blogData.views || 0) + 1;
     res.json(blogData);
@@ -2706,7 +2792,7 @@ app.get('/api/admin/operators/:id/verification-details', authenticateToken, isAd
         consent_signature: operator.consent_signature,
         signupName: operator.signupName,
         signupEmail: operator.signupEmail,
-        signupProfilePic: operator.signupProfilePic
+        signupProfilePic: await getImageUrl(operator.signupProfilePic)
       },
       verificationFiles: {
         selfieUrl,

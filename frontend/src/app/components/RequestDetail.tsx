@@ -61,6 +61,7 @@ import {
   TractorIllustration,
   WheatWatermark,
   AuthChooserDialog,
+  resolveMediaUrl,
 } from "./shared";
 import { toast } from "sonner";
 import districtsData from "./districts.json";
@@ -195,7 +196,7 @@ export function RequestDetail() {
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#172263] to-[#D97706] flex items-center justify-center overflow-hidden shrink-0">
                 {req.requesterProfilePic ? (
-                  <img src={req.requesterProfilePic} alt={req.requesterName} className="w-full h-full object-cover" />
+                  <img src={resolveMediaUrl(req.requesterProfilePic)} alt={req.requesterName} className="w-full h-full object-cover" />
                 ) : (
                   <span className="text-white font-bold">{req.requesterName?.charAt(0) || 'U'}</span>
                 )}

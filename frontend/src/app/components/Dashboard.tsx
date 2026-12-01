@@ -32,6 +32,7 @@ import {
   WheatWatermark,
   AuthChooserDialog,
   getFirstImage,
+  resolveMediaUrl,
   DynamicText,
 } from "./shared";
 import { useTranslation } from "react-i18next";
@@ -636,7 +637,7 @@ export function Dashboard() {
                   name: item.machineName,
                   subtitle: item.ownerName,
                   image: getFirstImage(item.imagePath),
-                  ownerImage: item.ownerProfilePic,
+                  ownerImage: resolveMediaUrl(item.ownerProfilePic),
                   type: "harvester",
                   ownerId: item.userId,
                 }));
@@ -655,8 +656,8 @@ export function Dashboard() {
                   id: item.id,
                   name: item.name,
                   subtitle: item.name,
-                  image: item.image_path,
-                  ownerImage: item.image_path,
+                  image: resolveMediaUrl(item.image_path || item.ownerProfilePic),
+                  ownerImage: resolveMediaUrl(item.ownerProfilePic || item.image_path),
                   type: "operator",
                   ownerId: item.user_id,
                 }));
